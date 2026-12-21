@@ -41,6 +41,8 @@ enum GarminExportParser {
                     row.awakeMin = row.awakeMin ?? session.awakeMin
                     row.sleepScore = row.sleepScore ?? session.sleepScore
                     row.respRateBpm = row.respRateBpm ?? session.respRateBpm   // night resp → day rollup (#17)
+                    row.avgHrvMs = row.avgHrvMs ?? session.avgHrvMs
+                    row.spo2Pct = row.spo2Pct ?? WearableJSON.posDbl(s, "averageSpO2Value")
                     if row.restingHr == nil { row.restingHr = session.lowestHr }
                     byDay[key] = row
                 }
@@ -54,6 +56,8 @@ enum GarminExportParser {
                     row.distanceM = WearableJSON.posDbl(d, "totalDistanceMeters") ?? WearableJSON.posDbl(d, "totalDistanceInMeters") ?? row.distanceM
                     row.activeKcal = WearableJSON.posDbl(d, "activeKilocalories") ?? WearableJSON.posDbl(d, "activeCalories") ?? row.activeKcal
                     row.avgStress = WearableJSON.posInt(d, "averageStressLevel") ?? WearableJSON.posInt(d, "avgStressLevel") ?? row.avgStress
+                    row.avgHrvMs = WearableJSON.posDbl(d, "lastNightAvg") ?? WearableJSON.posDbl(d, "avgOvernightHrv") ?? row.avgHrvMs
+                    row.spo2Pct = WearableJSON.posDbl(d, "averageSpo2") ?? WearableJSON.posDbl(d, "averageSpO2Value") ?? row.spo2Pct
                     byDay[key] = row
                 }
             }
