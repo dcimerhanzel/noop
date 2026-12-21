@@ -34,6 +34,12 @@ struct DataSourcesView: View {
     @State private var wearableImporting = false
     @State private var wearableSummary: String?
     @State private var wearableFailed = false
+    @StateObject private var garmin = GarminConnectModel()
+    @State private var garminEmail = ""
+    @State private var garminPassword = ""
+    @State private var garminMFACode = ""
+    @State private var garminShowTokenImport = false
+    @State private var garminTokenJSON = ""
     #if OURA_CLOUD_IMPORT
     // Oura history import (compiled in ONLY with OURA_CLOUD_IMPORT): a one-time, user-initiated,
     // foreground OAuth + backfill of the user's own history over the Oura API, as an alternative to
@@ -91,7 +97,8 @@ struct DataSourcesView: View {
                        // built cards — that observation can't be removed here (see the lane-B2 note).
                        lazy: true) {
             VStack(alignment: .leading, spacing: NoopMetrics.sectionSpacing) {
-                whoopCard.staggeredAppear(index: 0)
+                garminConnectCard.staggeredAppear(index: 0)
+                whoopCard.staggeredAppear(index: 1)
                 appleHealthCard.staggeredAppear(index: 1)
                 xiaomiCard.staggeredAppear(index: 2)
                 nutritionCard.staggeredAppear(index: 3)
@@ -273,6 +280,120 @@ struct DataSourcesView: View {
             if let s = activityFileSummary {
                 Text(s).font(StrandFont.subhead)
                     .foregroundStyle(activityFileFailed ? StrandPalette.statusWarning : StrandPalette.statusPositive)
+            }
+        }
+    }
+
+    private var garminConnectCard: some View {
+        card(title: String(localized: "Garmin Connect sync"), icon: "applewatch.radiowaves.left.and.right",
+             tint: StrandPalette.metricCyan,
+             subtitle: String(localized: "Sync sleep stages, HRV, resting heart rate, all-day heart rate, steps, SpO2, respiration, and workouts directly from your Garmin Connect account. Tokens stay in your device Keychain and NOOP computes Charge, Effort, and Rest locally.")) {
+            VStack(alignment: .leading, spacing: NoopMetrics.space3) {
+                Picker("Sync window", selection: $garmin.daysToSync) {
+                    Text("7 days").tag(7)
+                    Text("30 days").tag(30)
+                    Text("90 days").tag(90)
+                }
+                .pickerStyle(.segmented)
+                .disabled(garmin.busy)
+
+                if garmin.isConnected {
+                    HStack(spacing: NoopMetrics.space3) {
+                        Button { garmin.syncNow(repo: repo) } label: {
+                            Label(garmin.busy ? "Syncing…" : "Sync Garmin Connect", systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(NoopButtonStyle(.primary))
+                        .disabled(garmin.busy)
+
+                        Button(role: .destructive) { garmin.disconnect(repo: repo) } label: {
+                            Label("Forget Garmin access", systemImage: "xmark.circle")
+                        }
+                        .buttonStyle(NoopButtonStyle(.destructive))
+                        .disabled(garmin.busy)
+
+                        if garmin.busy { ProgressView().controlSize(.small) }
+                    }
+                } else if garmin.pendingMFA {
+                    TextField("Verification code", text: $garminMFACode)
+                        .textFieldStyle(.roundedBorder)
+                        #if os(iOS)
+                        .keyboardType(.numberPad)
+                        #endif
+                        .disabled(garmin.busy)
+                    HStack(spacing: NoopMetrics.space3) {
+                        Button {
+                            let code = garminMFACode
+                            garminMFACode = ""
+                            garmin.submitMFA(code: code, repo: repo)
+                        } label: {
+                            Label(garmin.busy ? "Verifying…" : "Verify & Sync", systemImage: "checkmark.shield")
+                        }
+                        .buttonStyle(NoopButtonStyle(.primary))
+                        .disabled(garmin.busy || garminMFACode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if garmin.busy { ProgressView().controlSize(.small) }
+                    }
+                } else {
+                    TextField("Garmin Connect email", text: $garminEmail)
+                        .textFieldStyle(.roundedBorder)
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.emailAddress)
+                        .autocorrectionDisabled()
+                        #endif
+                        .disabled(garmin.busy)
+
+                    SecureField("Password", text: $garminPassword)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(garmin.busy)
+
+                    HStack(spacing: NoopMetrics.space3) {
+                        Button {
+                            let pw = garminPassword
+                            garminPassword = ""
+                            garmin.signInAndSync(email: garminEmail, password: pw, repo: repo)
+                        } label: {
+                            Label(garmin.busy ? "Signing in…" : "Sign in & Sync", systemImage: "person.badge.key")
+                        }
+                        .buttonStyle(NoopButtonStyle(.primary))
+                        .disabled(garmin.busy || garminEmail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || garminPassword.isEmpty)
+
+                        if garmin.busy { ProgressView().controlSize(.small) }
+                    }
+
+                    DisclosureGroup("Import OAuth token JSON", isExpanded: $garminShowTokenImport) {
+                        VStack(alignment: .leading, spacing: NoopMetrics.space2) {
+                            Text("Paste a garth oauth1_token.json if Garmin sign-in challenges this network.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            TextEditor(text: $garminTokenJSON)
+                                .font(.system(.caption, design: .monospaced))
+                                .frame(minHeight: 72)
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+                            Button {
+                                let raw = garminTokenJSON
+                                garminTokenJSON = ""
+                                garmin.importTokenBundle(raw, repo: repo)
+                            } label: {
+                                Label("Import token & Sync", systemImage: "key.fill")
+                            }
+                            .buttonStyle(NoopButtonStyle(.secondary))
+                            .disabled(garmin.busy || garminTokenJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        .padding(.top, 4)
+                    }
+                    .font(.caption)
+                }
+
+                if let p = garmin.progressText {
+                    Text(p)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let s = garmin.statusText {
+                    Text(s)
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(garmin.statusIsError ? StrandPalette.statusWarning : StrandPalette.statusPositive)
+                }
             }
         }
     }
