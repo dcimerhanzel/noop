@@ -2498,3 +2498,3501 @@ struct TodayView: View {
             NoopCard(tint: StressRamp.calm) {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Stress through the day").strandOverline()
+                    if hostedStressHours.contains(where: { $0.level != nil }) {
+                        DaytimeLoadLine(hours: hostedStressHours)
+                    } else {
+                        // The honest blank: only waking hours score and an hour needs enough heart
+                        // rate, so early morning is empty by construction rather than by failure.
+                        Text("Calibrating")
+                            .font(StrandFont.subhead)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                            .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
+                    }
+                    if let maskedCaption = stressActivityMaskedHoursCaption(hostedStressActivityMaskedHours) {
+                        Text(maskedCaption)
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        case .asleepDuration: AsleepDurationCard(data: AsleepDurationData.build(days: repo.days))
+        case .stagesVsTypical:
+            // Renders from the shared SleepModel built in loadAll() (same inputs as the Sleep tab). Until the
+            // async build lands — or on a device with no usable latest night — show the graceful placeholder,
+            // mirroring how AsleepDuration degrades on no data.
+            if let m = hostedSleepModel {
+                StagesVsTypicalCard(model: m)
+            } else {
+                VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                    SectionHeader("Stages vs typical", overline: "Last night")
+                    Text("Not enough nights yet.")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
+                        .background(NoopPanelSurface(tint: StrandPalette.restColor, cornerRadius: 12))
+                }
+            }
+        case .nightDetail:
+            // Renders from the shared SleepModel built in loadAll() (same inputs as the Sleep tab). Until the
+            // async build lands — or with no usable latest night — show the graceful placeholder, as above.
+            if let m = hostedSleepModel {
+                NightDetailCard(model: m)
+            } else {
+                VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                    SectionHeader("Night detail", overline: "Metrics")
+                    Text("Not enough nights yet.")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
+                        .background(NoopPanelSurface(tint: StrandPalette.restColor, cornerRadius: 12))
+                }
+            }
+        case .sleepDebt:
+            // Renders from the shared SleepModel built in loadAll() (same inputs as the Sleep tab). Until the
+            // async build lands — or with no usable latest night — show the graceful placeholder, as above.
+            if let m = hostedSleepModel {
+                SleepDebtLedgerCard(model: m)
+            } else {
+                VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                    SectionHeader("Sleep-debt ledger", overline: "Last 14 nights")
+                    Text("Not enough nights yet.")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
+                        .background(NoopPanelSurface(tint: StrandPalette.restColor, cornerRadius: 12))
+                }
+            }
+        case .stages:
+            // The READ-ONLY latest-night stage card — same shared SleepModel (same night + intervals as the
+            // Sleep tab), rendered without the Sleep tab's nav/edit/nap interaction. Null until the async
+            // build lands / no stage data — the graceful placeholder, as above.
+            if let m = hostedSleepModel {
+                StagesCard(model: m)
+            } else {
+                VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                    SectionHeader("Stages", overline: "Last night")
+                    Text("Not enough nights yet.")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
+                        .background(NoopPanelSurface(tint: StrandPalette.restColor, cornerRadius: 12))
+                }
+            }
+        case .hoursVsNeeded:
+            // The single hours-vs-need % metric, rendered from the shared SleepModel built in loadAll().
+            // Until the async build lands — or with no usable latest night — show the graceful placeholder,
+            // as above.
+            if let m = hostedSleepModel {
+                HoursVsNeededCard(model: m)
+            } else {
+                VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                    SectionHeader("Hours vs Needed", overline: "Sleep")
+                    Text("Not enough nights yet.")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
+                        .background(NoopPanelSurface(tint: StrandPalette.restColor, cornerRadius: 12))
+                }
+            }
+        case .consistency:
+            // The single sleep-consistency % metric, rendered from the shared SleepModel built in loadAll().
+            // Until the async build lands — or with no usable latest night — show the graceful placeholder,
+            // as above.
+            if let m = hostedSleepModel {
+                ConsistencyCard(model: m)
+            } else {
+                VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                    SectionHeader("Consistency", overline: "Sleep")
+                    Text("Not enough nights yet.")
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
+                        .background(NoopPanelSurface(tint: StrandPalette.restColor, cornerRadius: 12))
+                }
+            }
+        }
+    }
+
+    /// One "Your cards" dashboard row: resolves the card's CURRENT value from the values Today already loads
+    /// (a card with no value yet shows ", "), then renders it as a WHOOP metric row that navigates to the
+    /// card's detail screen. Branching keeps the destination type concrete (no AnyView) so navigation is
+    /// exact and the original three cards reach the SAME screens as before.
+    @ViewBuilder
+    private func dashboardCardRow(_ card: DashboardCard) -> some View {
+        let tint = dashboardTint(card)
+        switch card {
+        case .stepsAverage30:
+            RollingStepsAverageCard(day: selectedDayKey)
+        case .stress:
+            pinnedCardRow(icon: card.icon, tint: tint, title: card.title, subtitle: card.subtitle,
+                          value: dashboardValue(card), route: .stress)
+        case .fitnessAge, .vo2max, .vitality, .steps, .calories:
+            pinnedCardRow(icon: card.icon, tint: tint, title: card.title, subtitle: card.subtitle,
+                          value: dashboardValue(card), route: .health)
+        case .hrv, .restingHr, .respiratory, .bloodOxygen, .skinTemp:
+            // The overnight vitals share the Health detail screen (the vital-signs surface).
+            pinnedCardRow(icon: card.icon, tint: tint, title: card.title, subtitle: card.subtitle,
+                          value: dashboardValue(card), route: .health)
+        case .sleep:
+            // #110: the value is `totalSleepMin` — WHOOP's imported TST, which can legitimately differ
+            // from the Sleep tab's on-device re-staged night. Label the row with its source + which night
+            // so a WHOOP figure (or an older night) is never silently shown as "last night" with no
+            // provenance; fall back to the card's static description when there's no banked sleep.
+            pinnedCardRow(icon: card.icon, tint: tint, title: card.title,
+                          subtitle: sleepSourceSubtitle(displayDay) ?? card.subtitle,
+                          value: dashboardValue(card), route: .sleep)
+        case .hydration:
+            pinnedCardRow(icon: card.icon, tint: tint, title: card.title, subtitle: card.subtitle,
+                          value: dashboardValue(card), route: .hydration)
+        case .coupled:
+            // The Coupled view row (#43) carries NO metric value, it is a tap-through to the full
+            // coupled day screen. An empty value renders just the icon + title + subtitle + chevron.
+            pinnedCardRow(icon: card.icon, tint: tint, title: card.title, subtitle: card.subtitle,
+                          value: dashboardValue(card), route: .coupled)
+        case .coach:
+            // #1862: a SHEET, not a push — Coach is a thing you dip into and dismiss, and pushing it
+            // would take you off Today, which is the discoverability problem this card exists to solve.
+            pinnedCardActionRow(icon: card.icon, tint: tint, title: card.title, subtitle: card.subtitle,
+                                value: dashboardValue(card)) { showCoachLauncher = true }
+        }
+    }
+
+    /// A dashboard card's WHOOP-token tint (icon + accent). Score cards take their domain colour; vitals
+    /// take their biometric hue; everything else takes the blue accent. No gold (WHOOP), tokens only.
+    private func dashboardTint(_ card: DashboardCard) -> Color {
+        switch card {
+        case .stress:      return StrandPalette.effortColor
+        case .fitnessAge:  return StrandPalette.chargeColor
+        case .vo2max:      return StrandPalette.chargeColor
+        case .vitality:    return StrandPalette.restColor
+        case .hrv:         return StrandPalette.metricPurple
+        case .restingHr:   return StrandPalette.metricRose
+        case .respiratory: return StrandPalette.accent
+        case .bloodOxygen: return StrandPalette.metricCyan
+        case .skinTemp:    return StrandPalette.metricAmber
+        case .sleep:       return StrandPalette.restColor
+        case .steps, .stepsAverage30: return StrandPalette.metricCyan
+        case .calories:    return StrandPalette.metricAmber
+        case .hydration:   return StrandPalette.metricCyan
+        case .coupled:     return StrandPalette.chargeColor
+        case .coach:       return StrandPalette.accent
+        }
+    }
+
+    /// Resolve a dashboard card's CURRENT display value from the values Today already loads, with its unit
+    /// suffix appended. Returns ", " when the value isn't available yet, never a fabricated number. Reuses
+    /// the same reads the Key-Metrics tiles use (displayDay vitals, restScore / sleep duration, the pinned
+    /// Stress / Fitness age / Vitality, steps, calories).
+    private func dashboardValue(_ card: DashboardCard) -> String {
+        let d = displayDay
+        func withUnit(_ s: String) -> String {
+            guard s != "—" else { return "—" }
+            return card.unit.isEmpty ? s : "\(s) \(card.unit)"
+        }
+        switch card {
+        case .stepsAverage30:
+            return "" // The self-loading card owns its result and coverage together.
+        case .hrv:
+            #if DEBUG
+            if let f = DemoDayHarness.active { return withUnit("\(f.hrvMs)") }
+            #endif
+            // PER-FIELD carry: today → the freshest prior row that actually HAS an HRV (#1842). Was
+            // today-only, so this card blanked to "—" every rollover while the Key Metrics tile — which
+            // has carried via `carriedVital(perField:)` all along — showed a number on the same screen.
+            // Not the whole-row `lastVitalsDay`: its OR predicate resolves nil HRV on a respiratory-only
+            // row. Mirrors the Android dashboardCardValue.
+            return withUnit((d?.avgHrv ?? lastHrvDay?.avgHrv).map { "\(Int($0.rounded()))" } ?? "—")
+        case .restingHr:
+            #if DEBUG
+            if let f = DemoDayHarness.active { return withUnit("\(f.rhrBpm)") }
+            #endif
+            // PER-FIELD carry — twin of `.hrv` above (#1842).
+            return withUnit((d?.restingHr ?? lastRestingHrDay?.restingHr).map { "\($0)" } ?? "—")
+        case .respiratory:
+            // PER-FIELD carry: today → the STALENESS-BOUNDED prior night (`lastRespDay`). Recovery-
+            // independent, so a night with real R-R but a null recovery still carries.
+            //
+            // Both older fallbacks are gone on purpose. `lastVitalsDay` picks the newest row with ANY
+            // vital and has no age bound at all, and `sparks["resp_rate"].last` is the same
+            // `DailyMetric.respRateBpm` column reached through the series, also unbounded — the two
+            // "latest vital" resolvers that between them printed one CSV import's last value, 15.6, as
+            // today's respiratory rate for a fortnight (#1331). Nothing within the bound is lost: the
+            // bounded carry reads the same column, so anything the tail could still surface is by
+            // definition older than the window deliberately excludes. A gap now reads "—", which is the
+            // truthful answer when nobody measured.
+            return withUnit(d?.respRateBpm.map { String(format: "%.1f", locale: AppLanguage.activeLocale, $0) }
+                            ?? lastRespDay?.respRateBpm.map { String(format: "%.1f", locale: AppLanguage.activeLocale, $0) } ?? "—")
+        case .bloodOxygen:
+            // PER-FIELD carry: today → whole-row vitals carry → the last row that actually HAS a reading
+            // (computed "-noop" rows write spo2Pct = nil), so this card agrees with the Key Metrics tile
+            // (`d?.spo2Pct ?? carriedVital(perField: lastSpo2Day)`). Mirrors the Android dashboardCardValue.
+            // #103/queue-11a: when no calibrated spo2Pct exists AND the experimental toggle is ON, fall
+            // back to the spo2_candidate sparkline tail (WHOOP `spo2_candidate_82` or Oura ceiling@100
+            // `0x6F`, device-conditional — see IntelligenceEngine) so the card shows a strap-estimate
+            // (unverified) number instead of "—".
+            let calibrated = (d?.spo2Pct ?? lastVitalsDay?.spo2Pct ?? lastSpo2Day?.spo2Pct)
+            if let v = calibrated { return String(format: "%.0f%%", locale: AppLanguage.activeLocale, v) }
+            if PuffinExperiment.spo2CandidateDisplayEnabled, let tail = sparks["spo2_candidate"]?.last {
+                return String(format: "%.0f%%", locale: AppLanguage.activeLocale, tail)
+            }
+            return "—"
+        case .skinTemp:
+            // The column is BIMODAL (#622): the live BLE pipeline stores a signed deviation from the
+            // personal baseline (±°C), while CSV / Health imports store an absolute wrist reading (~30-35 °C).
+            // The old `%+.1f°` here printed both as a deviation, so an imported night read "+33.4°" — a
+            // deviation nobody could have — and it ignored the °C/°F preference this screen was the last
+            // one not to honour. `SkinTempDisplay` is the shared resolver every other surface already uses
+            // (Liquid Today, VitalSignsSummary, MetricCatalog): it tells the two kinds apart, signs only the
+            // deviation, and converts a DELTA by the scale factor alone rather than the absolute formula.
+            // The card's own unit is deliberately empty — the value carries "°C" / "Δ°F" itself.
+            // Same per-field carry as Blood Oxygen; both are sparse enough that an old reading is honest.
+            // #1844: lead with the night's measured ABSOLUTE when it has one (the #1665 rule, applied
+            // here too) — a deviation with no anchor cannot be read. Deviation-only nights are unchanged.
+            return Self.skinTempCardValue(reading: skinTempLeadReading, fahrenheit: temperatureUnit == .fahrenheit)
+        case .sleep:
+            return sleepValue(d)
+        case .steps:
+            // #843/#813, same-day real count only (strap @57 or same-day phone import); never the latest
+            // imported row or the sparkline tail (both went stale). Else fall through to the estimate.
+            let appleStepsForDay = appleDays.last(where: { $0.day == selectedDayKey })?.steps
+            let real = (d?.steps).map { intString(Double($0)) }
+                ?? appleStepsForDay.map { intString(Double($0)) }
+            let est = stepsEstByDay[selectedDayKey].map { intString(Double($0)) }
+            return real ?? est ?? "—"
+        case .calories:
+            return withUnit(caloriesValue(appleDays.last))
+        case .stress:
+            #if DEBUG
+            // DEBUG promo harness: pin the Stress card (0–3) to the active frame's value. No-op otherwise.
+            if let f = DemoDayHarness.active { return "\(f.stress0to3)" }
+            #endif
+            // #706/#684: Stress is baseline-relative, until the strap has banked enough worn nights to seed
+            // the 30-day RHR/HRV baseline StressView reads, there's no number to show. A bare ", " read like a
+            // broken card; show the honest calibrating state instead, matching StressView's empty/calibrating
+            // copy and the owner's reply on #706.
+            return stressToday.map { "\(Int($0.rounded()))" } ?? Self.calibratingPlaceholder
+        case .fitnessAge:
+            // Bound symbol as on the Health hero (#2173).
+            return withUnit(fitnessAgeToday.map { "\(fitnessAgeBoundSymbol($0))\(Int($0.rounded()))" } ?? "—")
+        case .vo2max:
+            return vo2maxToday.map { "\(Int($0.rounded()))" } ?? "—"
+        case .vitality:
+            return vitalityToday.map { "\(Int($0.rounded()))" } ?? "—"
+        case .hydration:
+            // "<total> / <goal> L" in litres to 1 dp (the string bakes in the " L" itself). Always shows a
+            // value (a fresh day reads "0.0 / 3.2 L"); the goal is always derivable from the profile.
+            guard let goal = hydrationGoalML else { return "—" }
+            return HydrationGoal.cardValueString(totalML: hydrationTotalML ?? 0, goalML: goal)
+        case .coupled:
+            // A tap-through row with no metric value of its own, the row shows just the chevron. Returning
+            // an empty string (not "—") renders no number and leaves it un-dimmed (it isn't a missing value).
+            return ""
+        case .coach:
+            // #1862: likewise a launcher row. Empty rather than "—" for the same reason — there is no
+            // missing measurement here, there is no measurement at all.
+            return ""
+        }
+    }
+
+    /// One WHOOP "My Dashboard" metric row: a thin-line tinted icon, an UPPERCASE tracked label over a grey
+    /// baseline caption, the big white value, and a chevron, the whole row navigates to `route`. Flat
+    /// WHOOP styling (FrostedCardSurface, no glow), tokens only. Pushed by VALUE — the first hop off the
+    /// Today root must ride the tab's `NavigationPath` so a re-tap of the Today tab can pop it (#198;
+    /// see TabRoute.swift).
+    private func pinnedCardRow(icon: String, tint: Color, title: String, subtitle: String,
+                               value: String, route: TabRoute) -> some View {
+        NavigationLink(value: route) {
+            pinnedCardRowBody(icon: icon, tint: tint, title: title, subtitle: subtitle, value: value)
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// The same row, but it runs `action` instead of pushing a route (#1862).
+    ///
+    /// Coach is the one dashboard card that opens a SHEET rather than a screen, so it cannot ride
+    /// `NavigationLink`. Both wrappers render `pinnedCardRowBody`, so the two kinds of row cannot drift
+    /// apart visually — which duplicating the HStack for one caller would have guaranteed eventually.
+    private func pinnedCardActionRow(icon: String, tint: Color, title: String, subtitle: String,
+                                     value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            pinnedCardRowBody(icon: icon, tint: tint, title: title, subtitle: subtitle, value: value)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func pinnedCardRowBody(icon: String, tint: Color, title: String, subtitle: String,
+                                   value: String) -> some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(tint.opacity(0.14))
+                .frame(width: 34, height: 34)
+                .overlay(Image(systemName: icon).font(.system(size: 15, weight: .semibold)).foregroundStyle(tint))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title.uppercased())
+                    .font(StrandFont.overline)
+                    .tracking(StrandFont.overlineTracking)
+                    .foregroundStyle(StrandPalette.textPrimary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(StrandFont.footnote)
+                    .foregroundStyle(StrandPalette.textTertiary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            // A real number reads white; a placeholder (, / Calibrating) reads dimmed so it doesn't
+            // masquerade as a value.
+            let isPlaceholder = (value == "—" || value == Self.calibratingPlaceholder)
+            Text(value).font(StrandFont.rounded(18, weight: .semibold))
+                .foregroundStyle(isPlaceholder ? StrandPalette.textTertiary : StrandPalette.textPrimary)
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(StrandPalette.textTertiary)
+        }
+        .padding(.horizontal, 13).padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(FrostedCardSurface(cornerRadius: NoopMetrics.cardRadius))
+        .contentShape(Rectangle())
+    }
+
+    // MARK: Component 2, explained score note (calibrating / carried / needs-strap)
+
+    /// A small explained-state note for a score whose value isn't a real today number: the state title
+    /// (Calibrating / Last night · <date> / Needs the strap), its detail line, and the implicit next step
+    /// the detail copy carries. Renders NOTHING for `.scored` (the ring/tile shows the number itself), so
+    /// a score never shows a bare blank without a state, a reason and a next step. (spec 2026-06-20)
+    @ViewBuilder
+    private func explainedScoreNote(_ state: MetricTileState) -> some View {
+        if let title = state.title, let detail = state.detail {
+            let symbol: String = {
+                switch state {
+                case .calibrating:      return "gauge.with.dots.needle.bottom.50percent"
+                case .carriedLastNight: return "clock.arrow.circlepath"
+                case .needsStrap:       return "exclamationmark.circle"
+                case .scored:           return "info.circle"
+                }
+            }()
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: symbol)
+                    .font(StrandFont.footnote)
+                    .foregroundStyle(StrandPalette.textTertiary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(StrandFont.footnote.weight(.semibold))
+                        .foregroundStyle(StrandPalette.textSecondary)
+                    Text(detail)
+                        .font(StrandFont.footnote)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            // Inset to the card's content margin so the "Last night · <date>" clock-icon footnote sits a
+            // proper distance from the hero's left edge rather than hugging it (it previously used a bare
+            // 2pt). Matches NoopMetrics.cardPadding, the standard card content inset.
+            .padding(.horizontal, NoopMetrics.cardPadding)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(state.accessibilityText ?? "")
+        }
+    }
+
+    // MARK: Screen-4, data-confidence pill, vitals metric card, HRV-baseline insight
+
+    /// The SOLID / CALIBRATING data-confidence chip beside the hero title (README screen 4).
+    /// SOLID (gold) once today carries a settled recovery score; CALIBRATING (slate) while the
+    /// HRV baseline is still forming (it shows the running "N of 4" count); for a navigated past
+    /// day with no score it falls back to CALIBRATING without a count. Drives off the SAME
+    /// recovery / calibration bindings the rings use, presentation only.
+    @ViewBuilder
+    private func recoveryStatePill(score: Double?) -> some View {
+        #if DEBUG
+        // DEBUG promo harness: pin the readiness badge to the active frame's word. "Solid" reads green
+        // (.solid); anything else (e.g. "Moderate") uses the slate state so it's visibly distinct without
+        // inventing a new hue. No-op when no `--demo-hour` frame is active.
+        if let f = DemoDayHarness.active {
+            ScoreStatePill(f.readiness == "Solid" ? .solid : .calibrating, text: "\(f.readiness)")
+        } else if score != nil {
+            ScoreStatePill(.solid)
+        } else if let n = recoveryCalibration {
+            ScoreStatePill(.calibrating, text: "Calibrating, \(n) of \(Baselines.minNightsSeed)")
+        } else {
+            ScoreStatePill(.calibrating)
+        }
+        #else
+        if score != nil {
+            ScoreStatePill(.solid)
+        } else if let n = recoveryCalibration {
+            ScoreStatePill(.calibrating, text: "Calibrating, \(n) of \(Baselines.minNightsSeed)")
+        } else {
+            ScoreStatePill(.calibrating)
+        }
+        #endif
+    }
+
+    /// Screen-4 "metric card": HRV / Resting HR / Respiratory as a stack of labelled metric rows
+    /// inside one frosted card, the three vitals that feed recovery. HRV reads teal (its biometric
+    /// hue), Resting HR burnt-orange, Respiratory gold. Values come straight from the selected day's
+    /// `DailyMetric` (respiratory falls back to the loaded sparkline tail, as the tile does).
+    ///
+    /// When today isn't scored yet (the post-rollover state, #543), the recovery side carries over the
+    /// last scored day's vitals, labelled with ONE card-level "Last night · <date>" footnote so the
+    /// whole recovery side reads consistently with the carried Charge ring, never blanking to ", " while
+    /// live HR ticks. Each row still falls through to ", " for a metric the carried row genuinely lacks
+    /// (e.g. a BLE-only night with no SpO₂), and today's own value always wins the instant it lands.
+    @ViewBuilder
+    private func recoveryVitalsCard(_ d: DailyMetric?) -> some View {
+        // PER-FIELD, today-first carry (not a whole-row swap): each vital reads today's own value, else
+        // falls back to the last night that recorded THAT vital (`lastVitalsDay`, recovery-INDEPENDENT — a
+        // night with real HRV/RHR but a null recovery is a valid source, which the old `lastScoredRecoveryDay`
+        // row-swap skipped). Today's own value always wins the instant it lands.
+        // ...and PER FIELD means per field: `lastVitalsDay`'s predicate is an OR across the three, so it
+        // resolves the freshest row with ANY of them and blanks a vital that row happens to lack (#1842).
+        let hd = lastHrvDay
+        let rd = lastRestingHrDay
+        let vd = lastVitalsDay
+        let hrv = d?.avgHrv ?? hd?.avgHrv
+        let rhr = d?.restingHr ?? rd?.restingHr
+        let resp = d?.respRateBpm ?? vd?.respRateBpm
+        // The provenance row a shown vital fell back to (nil when every shown vital is today's own): stamps
+        // that row's own date, so the footnote can't claim "Last night" for a value that IS today's.
+        // Each vital can now carry from a DIFFERENT row, so the one card-level footnote stamps the OLDEST
+        // row any SHOWN carried vital came from. Erring old is the only safe direction for a caption whose
+        // job is to stop a stale read passing as today's, and it keeps `carriedCaption`'s "Latest sleep"
+        // relabel (#779) firing on the value that actually is weeks old. A row is only a source if it
+        // SUPPLIED the value — `vd` can hold a nil respiratory, which carries nothing and stamps nothing.
+        let carriedFromHrv: DailyMetric? = (d?.avgHrv == nil && hd?.avgHrv != nil) ? hd : nil
+        let carriedFromRhr: DailyMetric? = (d?.restingHr == nil && rd?.restingHr != nil) ? rd : nil
+        let carriedFromResp: DailyMetric? = (d?.respRateBpm == nil && vd?.respRateBpm != nil) ? vd : nil
+        let sources: [DailyMetric] = [carriedFromHrv, carriedFromRhr, carriedFromResp].compactMap { $0 }
+        let provenance: DailyMetric? = sources.min(by: { $0.day < $1.day })
+        NoopCard(tint: StrandPalette.chargeColor) {
+            VStack(spacing: 0) {
+                // DEBUG promo harness: pin HRV / Resting HR to the active frame's values. No-op otherwise.
+                #if DEBUG
+                let demoHrv = DemoDayHarness.active.map { "\($0.hrvMs)" }
+                let demoRhr = DemoDayHarness.active.map { "\($0.rhrBpm)" }
+                #else
+                let demoHrv: String? = nil
+                let demoRhr: String? = nil
+                #endif
+                metricRow(icon: "waveform.path.ecg", label: "HRV",
+                          value: demoHrv ?? (hrv.map { "\(Int($0.rounded()))" } ?? "—"), unit: "ms",
+                          tint: StrandPalette.metricCyan, route: .metric("hrv"))
+                Divider().overlay(StrandPalette.hairline)
+                metricRow(icon: "heart.fill", label: "Resting HR",
+                          value: demoRhr ?? (rhr.map { "\($0)" } ?? "—"), unit: "bpm",
+                          tint: StrandPalette.metricRose, route: .metric("rhr"))
+                Divider().overlay(StrandPalette.hairline)
+                metricRow(icon: "lungs.fill", label: "Respiratory",
+                          // Today's own respiratory, else the carried night's; a non-carrying today keeps the
+                          // sparkline-tail fallback so a sparse-but-recent value still reads.
+                          value: resp.map { String(format: "%.1f", locale: AppLanguage.activeLocale, $0) }
+                              ?? (vd == nil ? latestString("resp_rate", decimals: 1) : "—"),
+                          unit: "rpm",
+                          tint: StrandPalette.accent, route: .metric("resp_rate"))
+                // ONE provenance footnote when a shown vital is a carried prior-day read (not today's),
+                // stamped with THAT row's date via the shared caption (which relabels a weeks-old carry to
+                // "Latest sleep", #779), so a prior read is never silently passed off as today.
+                if let prior = provenance {
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(StrandPalette.textTertiary)
+                            .accessibilityHidden(true)
+                        Text(carriedCaption(prior))
+                            .font(StrandFont.footnote)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.top, 10)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("These vitals are from \(carriedCaption(prior))")
+                }
+            }
+        }
+    }
+
+    /// One README "metric row": a metric-hue line icon, a secondary label, and a right-aligned bold
+    /// value with a small unit. Rows are divided by a hairline. Shared by the Today vitals card.
+    @ViewBuilder
+    /// A vitals row, optionally pushing its own metric trend (#706/#684).
+    ///
+    /// `route: nil` renders exactly what shipped before - no link, no chevron - so the three other callers
+    /// are untouched and a row that goes nowhere never claims otherwise. `LiquidPressStyle` is not
+    /// decoration: a bare `NavigationLink` applies the default link chrome and would tint the whole row,
+    /// which is why `cardLink` carries it too.
+    private func metricRow(icon: String, label: LocalizedStringKey, value: String, unit: String,
+                           tint: Color, route: TabRoute? = nil) -> some View {
+        Group {
+            if let route {
+                NavigationLink(value: route) { metricRowBody(icon, label, value, unit, tint, linked: true) }
+                    .buttonStyle(LiquidPressStyle())
+            } else {
+                metricRowBody(icon, label, value, unit, tint, linked: false)
+            }
+        }
+    }
+
+    private func metricRowBody(_ icon: String, _ label: LocalizedStringKey, _ value: String,
+                               _ unit: String, _ tint: Color, linked: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            // LocalizedStringKey so the vitals labels read from the catalog; `.textCase` uppercases the
+            // translated word in the current locale rather than baking an English "HRV"/"RESTING HR" in.
+            Text(label)
+                .font(StrandFont.footnote.weight(.semibold))
+                .textCase(.uppercase)
+                .tracking(0.6)
+                .foregroundStyle(StrandPalette.textSecondary)
+            Spacer(minLength: 8)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value)
+                    .font(StrandFont.number(24))
+                    .foregroundStyle(StrandPalette.textPrimary)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                Text(unit)
+                    .font(StrandFont.footnote)
+                    .foregroundStyle(StrandPalette.textTertiary)
+            }
+            // Only when the row goes somewhere: a row that cannot navigate must not imply it can.
+            if linked {
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(StrandPalette.textTertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.vertical, 13)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(label): \(value) \(unit)")
+    }
+
+    // MARK: Synthesis card, today's read, or the carried last-scored read (#543)
+
+    /// The Synthesis status word, carrying the LAST scored day's read when today isn't scored yet (the
+    /// post-rollover state), so the card mirrors the carried Charge ring instead of reading "No Data".
+    /// When today IS scored (or there's nothing to carry) it's today's own `hrvInsightStatus`.
+    private func synthesisCardStatus(_ d: DailyMetric?, score: Double?) -> String {
+        if let prior = lastScoredRecoveryDay {
+            return hrvInsightStatus(prior, score: prior.recovery)
+        }
+        return hrvInsightStatus(d, score: score)
+    }
+
+    /// The Synthesis detail line. When carrying a prior scored day it summarises THAT day and appends a
+    /// "Last night · <date>" provenance, so the prior read is never silently passed off as today's.
+    private func synthesisCardDetail(_ d: DailyMetric?, score: Double?) -> String {
+        if let prior = lastScoredRecoveryDay {
+            return hrvInsightDetail(prior, score: prior.recovery) + " " + carriedCaption(prior) + "."
+        }
+        return hrvInsightDetail(d, score: score)
+    }
+
+    /// Screen-4 insight headline, when the HRV baseline is established, the gold "primed" read
+    /// keyed on how far today's HRV sits above/below the learned baseline ("HRV 12% over baseline");
+    /// otherwise the recovery-state word. Purely a re-presentation of the existing recovery + HRV
+    /// bindings (no new computation beyond the baseline mean already available on `repo.days`).
+    private func hrvInsightStatus(_ d: DailyMetric?, score: Double?) -> String {
+        guard let pct = hrvBaselineDeltaPct(d) else { return synthesisWord(score) }
+        return pct >= 0
+            ? String(localized: "HRV \(abs(pct))% over baseline")
+            : String(localized: "HRV \(abs(pct))% under baseline")
+    }
+
+    /// The supporting line for the screen-4 insight: the primed/steady read tied to the HRV delta,
+    /// folding in the recovery-state synthesis so the card still reads as a coaching summary.
+    private func hrvInsightDetail(_ d: DailyMetric?, score: Double?) -> String {
+        guard let pct = hrvBaselineDeltaPct(d) else { return synthesisDetail(d) }
+        let lead: String
+        if pct >= 8 { lead = String(localized: "Your nervous system is well-recovered, so you're primed to push") }
+        else if pct >= -8 { lead = String(localized: "You're in balance with your baseline, so moderate strain is well-judged") }
+        else { lead = String(localized: "HRV is below your baseline, so ease into the day") }
+        return lead + ". " + synthesisDetail(d)
+    }
+
+    /// Today's HRV as a percentage above/below the learned baseline (mean of prior nights' avgHrv),
+    /// rounded to a whole percent. nil until there are enough banked HRV nights to form a stable
+    /// baseline (mirrors the recovery seed gate), the insight then falls back to the state word.
+    private func hrvBaselineDeltaPct(_ d: DailyMetric?) -> Int? {
+        guard let today = d?.avgHrv, today > 0 else { return nil }
+        // Baseline = mean of the prior nights' HRV, excluding the row being read so "vs baseline"
+        // compares it against the rest of history. Excludes the row's OWN day (not always the selected
+        // day) so a carried prior-day synthesis (#543) isn't compared against a baseline that includes
+        // itself. Needs the same seed depth recovery uses to be honest.
+        let excludeDay = d?.day ?? selectedDayKey
+        let prior = repo.days
+            .filter { $0.day != excludeDay }
+            .compactMap(\.avgHrv)
+            .filter { $0 > 0 }
+        return Self.hrvBaselineDeltaPct(today: today, priorHrvs: prior)
+    }
+
+    /// Pure core of the HRV-vs-baseline delta: today's HRV against the mean of the prior nights' HRV,
+    /// rounded to a whole percent. nil until there are enough banked HRV nights to form a stable
+    /// baseline (mirrors the recovery seed gate), the insight then falls back to the state word.
+    ///
+    /// STOPGAP (#696): NOOP mixes HRV measurement methods on the shared `avgHrv` field,     /// strap/WHOOP-CSV HRV is RMSSD (~20-100 ms) while Apple-Health-imported HRV is SDNN
+    /// (~100-200 ms). With no method awareness, an SDNN reading (e.g. an Oura ring's 176 ms)
+    /// compared against an RMSSD baseline (~57 ms) yields a physiologically-impossible delta
+    /// (+209%) and renders the alarming "210% over baseline" headline. Genuine night-to-night
+    /// HRV variation essentially never exceeds ~±80-100%, so a magnitude beyond that is almost
+    /// always a units/method artifact rather than a real swing. We suppress the misleading
+    /// percentage comparison (return nil → callers fall back to the qualitative recovery-state
+    /// word) when the delta is implausibly large. The raw HRV tile value stays honest; only the
+    /// "X% over baseline" comparison is hidden. Proper fix = tag HRV provenance/method per row
+    /// and isolate baselines (separate follow-up).
+    static func hrvBaselineDeltaPct(today: Double, priorHrvs prior: [Double]) -> Int? {
+        guard today > 0 else { return nil }
+        guard prior.count >= Baselines.minNightsSeed else { return nil }
+        let baseline = prior.reduce(0, +) / Double(prior.count)
+        guard baseline > 0 else { return nil }
+        let pct = ((today - baseline) / baseline * 100).rounded()
+        // Stopgap method-mismatch guard (#696): a real night-to-night HRV move never doubles or halves
+        // the value, so a reading outside [0.5x, 2x] of the baseline is almost always a units/method
+        // artifact (SDNN reads ~2-3x RMSSD) rather than a genuine swing. Drop the comparison in that case
+        // so the alarming "X% over/under baseline" headline never renders (the insight falls back to the
+        // qualitative recovery word). Gated on the RATIO, not abs(pct): the percentage is bounded at -100%
+        // on the low side but unbounded high, so a symmetric abs() threshold can't catch a near-zero
+        // reading. Proper fix tags HRV provenance/method per row and isolates baselines (follow-up).
+        guard today <= 2.0 * baseline, today >= 0.5 * baseline else { return nil }
+        return Int(pct)
+    }
+
+    /// The three score rings over a scenic hero background, WHOOP-style, with the Charge (recovery)
+    /// ring centred and enlarged as the hero and smaller Rest / Effort rings flanking it. Each ring
+    /// floats cleanly on the scenic field (no per-ring card); a tappable label + chevron sits beneath
+    /// each and opens that score's section in the scoring guide. Rings are sized off the available
+    /// width so the trio never crushes on a narrow phone nor bloats on iPad.
+    /// #762: the hero ring diameter for a given row width. Clamped to [82, 98] so the trio never crushes on
+    /// a narrow phone nor bloats on iPad; the linear middle term divides the usable width (less the two 22pt
+    /// gaps and a small margin) across the three columns. Pure + static so the clamp can be unit-tested
+    /// without a live view, and so the value feeding the SELF-SIZING row (no fixed 150pt clip) is the same
+    /// one the test asserts. Mirror on Android if the hero ever moves to a measured-width sizing there.
+    static func heroRingDiameter(rowWidth: CGFloat) -> CGFloat {
+        min(98, max(82, (rowWidth - 56) / 3.4))
+    }
+
+    @ViewBuilder
+    private func scoreHeroRow(d: DailyMetric?, score: Double?) -> some View {
+        // #762: size the three rings off the row's MEASURED width (read via a background preference reader,
+        // not a height-clamped GeometryReader), then let the HStack SELF-SIZE its height. The old layout
+        // wrapped the row in `GeometryReader { … }.frame(height: 150)`; that hard 150pt height clipped the
+        // column once a Charge/Rest ring also rendered its provenance badge (ring + label + the two-line
+        // SourceBadge/ScoreStatePill block exceeds 150), so the Rest badge overlapped the content beneath
+        // (the reported overlap/clipping). With a self-sizing HStack the row grows to fit its tallest column
+        // and never clips. Until the first layout measures width, fall back to a sensible phone width so the
+        // rings render at a reasonable size on the very first frame rather than collapsing.
+        let measured = heroRingRowWidth > 1 ? heroRingRowWidth : 345
+        // Design Reset: three EQUAL clean rings (no glow, faint track) in Charge / Effort / Rest order with
+        // generous spacing, mirroring the flat mockup. Sized off width so they stay equal on any phone.
+        let ring = Self.heroRingDiameter(rowWidth: measured)
+        HStack(alignment: .top, spacing: 22) {
+            // Component 4: Charge/Rest badge their real per-day merge winner; Effort has no badge.
+            // A1 (#514/#706): the Charge ring is TAPPABLE (a small chevron cue overlays the ring's bottom
+            // edge, INSIDE the ring frame so it adds no stacked height, keeping the #762 self-sizing row
+            // untouched). It opens the Charge breakdown sheet (the existing ChargeBreakdownSection), built
+            // lazily on tap. No new badge/dot/tier sits under the ring (that would re-load the #762 stack).
+            // A ring opens the RICHEST explanation this shell has for its score, which is the rule
+            // Android states outright: "Charge keeps its breakdown sheet, which is richer than a trend and
+            // has no twin on the iOS liquid Today". That clause is why the three surfaces differ, and it
+            // is not an oversight. The Liquid Today sends Charge to the trend because it has no breakdown
+            // to offer; THIS shell has one, so its Charge ring keeps it and matches Android.
+            //
+            // Effort and Rest have no breakdown on any platform, so the trend is the richest thing they
+            // have and both rings open it, exactly as Android's do. The keys are the ones
+            // `HeroRingDetailRouteTests` pins against `MetricCatalog`; `TabRoute.metric` falls back to the
+            // Health screen on an unknown key rather than failing, which is why they are pinned.
+            heroRingColumn(section: .charge, domain: .charge, provenanceKey: "recovery",
+                           onOpenBreakdown: { showChargeBreakdown = true }) {
+                chargeRing(score: score, d: d, diameter: ring)
+            }
+            heroRingColumn(section: .effort, domain: .effort,
+                           detailRoute: .metric(HeroRingMetric.effort)) { effortRing(d: d, diameter: ring) }
+            // `provenanceKey` spells the same string the route does and stays a literal on purpose: it
+            // asks which SOURCE won this day, not which catalog entry to open. See `HeroRingMetric`.
+            heroRingColumn(section: .rest, domain: .rest, provenanceKey: "sleep_performance",
+                           detailRoute: .metric(HeroRingMetric.rest),
+                           caption: restIsPendingSync ? "Pending sync" : nil,
+                           captionWidth: ring) { restRing(diameter: ring) }
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+        // Zero-impact width reader: a clear background that publishes the row's width up via preference. It
+        // adds no visual and no intrinsic size, so the HStack's own (self-sizing) height is what lays out.
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: HeroRingRowWidthKey.self, value: geo.size.width)
+            }
+        )
+        .onPreferenceChange(HeroRingRowWidthKey.self) { w in
+            if w > 1 && abs(w - heroRingRowWidth) > 0.5 { heroRingRowWidth = w }
+        }
+    }
+
+    /// The localized natural-case display word for a score domain (Charge / Effort / Rest / Stress). The
+    /// hero label uppercases this via `.textCase(.uppercase)`, so the catalog only needs the title-case key.
+    /// `domain.rawValue` stays the stable styling/lookup id; this is purely the user-facing word. Mirror in
+    /// Kotlin (the Android hero already reads its label from a localized resource, not the enum name).
+    private static func domainLabel(_ domain: DomainTheme) -> LocalizedStringKey {
+        switch domain {
+        case .charge: return "Charge"
+        case .effort: return "Effort"
+        case .rest:   return "Rest"
+        case .stress: return "Stress"
+        }
+    }
+
+    /// The VoiceOver label for a hero ring's "how this score is calculated" button, with the domain word
+    /// interpolated from a localized literal (so the spoken sentence is translated, not half-English).
+    private static func domainDetailAccessibilityLabel(_ domain: DomainTheme) -> LocalizedStringKey {
+        switch domain {
+        case .charge: return "Open your Charge detail"
+        case .effort: return "Open your Effort detail"
+        case .rest:   return "Open your Rest detail"
+        case .stress: return "Open your Stress detail"
+        }
+    }
+
+    /// The VoiceOver label for a hero ring's "how this score is calculated" chevron.
+    private static func domainGuideAccessibilityLabel(_ domain: DomainTheme) -> LocalizedStringKey {
+        switch domain {
+        case .charge: return "How Charge is calculated"
+        case .effort: return "How Effort is calculated"
+        case .rest:   return "How Rest is calculated"
+        case .stress: return "How Stress is calculated"
+        }
+    }
+
+    /// One hero ring column: the ring centred, with a tappable UPPERCASE domain label + chevron
+    /// beneath it (the WHOOP affordance) that opens the matching scoring-guide section. The ring is
+    /// intrinsically diameter×diameter, so the column just centres it and stretches to an equal share
+    /// of the row width.
+    @ViewBuilder
+    /// `caption` is an optional one-line note under the domain label — currently Rest's "Pending sync".
+    ///
+    /// It lives HERE, under the label, rather than over the ring, for two reasons. It cannot cover the
+    /// score, which is what made the old overlay hide a number the user had every right to see. And it is
+    /// laid out at the COLUMN's width rather than the ring's, so it has room to render: the overlay was
+    /// measured against the circle and ellipsised its own explanation mid-word while spilling past the
+    /// ring's edge. Mirrors Android's `HeroRingColumn(caption:)`.
+    private func heroRingColumn<RingBody: View>(
+        section: ScoreSection, domain: DomainTheme, provenanceKey: String? = nil,
+        onOpenBreakdown: (() -> Void)? = nil, detailRoute: TabRoute? = nil, caption: String? = nil,
+        captionWidth: CGFloat = 98,
+        @ViewBuilder ring: () -> RingBody
+    ) -> some View {
+        VStack(spacing: 8) {
+            // The RING opens this score's own detail, which is what the Liquid Today has done since
+            // #1995 and what Android does through its own hero keys. Here it used to be Charge alone,
+            // wired to the breakdown sheet, while Effort and Rest were not tappable at all: two of the
+            // three rings did nothing and the third went somewhere else. The chevron below keeps whatever
+            // it already opened, so this adds a destination rather than moving one.
+            //
+            // A1: the body is the ring plus a contentShape so the whole disc is hittable, and the ring
+            // carries NO in-ring cue. `.plain` is load-bearing: a bare NavigationLink applies the default
+            // link chrome and would tint the ring, the same reason `metricRow` carries a button style.
+            // A column supplies EITHER a route (Effort, Rest) or a breakdown (Charge, whose richer
+            // explanation is a sheet rather than a destination), never both. `onOpenBreakdown` drives the
+            // ring AND the chevron, because for that score both lead to the same sheet and two arguments
+            // holding one closure would be two things to keep in step. A column with neither renders a
+            // plain ring, which is what a future domain with nothing richer to open should get.
+            if let detailRoute {
+                NavigationLink(value: detailRoute) {
+                    ring().contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Self.domainDetailAccessibilityLabel(domain))
+                .accessibilityAddTraits(.isButton)
+            } else if let onOpenBreakdown {
+                Button(action: onOpenBreakdown) {
+                    ring().contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Self.domainLabel(domain))
+                .accessibilityHint("See what shaped your Charge")
+                .accessibilityAddTraits(.isButton)
+            } else {
+                ring()
+            }
+            // ONE chevron affordance under every ring, so the row reads uniformly (no second cue on the
+            // Charge ring). Charge's chevron opens the "what shaped it" breakdown (its richest explanation);
+            // Effort / Rest open their scoring-guide section.
+            Button { if let onOpenBreakdown { onOpenBreakdown() } else { guideSection = section } } label: {
+                HStack(spacing: 3) {
+                    // #937: an invisible LEADING twin of the trailing chevron. The word + chevron used to
+                    // centre as ONE block, which pushed the word visibly off the ring's axis (worst on short
+                    // labels like REST). Balancing the row with a same-sized clear chevron re-centres the
+                    // WORD itself under the ring while the real chevron stays visible on the trailing side.
+                    // opacity(0) keeps its layout slot (a conditional would remove it), and the HStack stays
+                    // plain leading-to-trailing content with no alignment-guide math, so LTR and RTL mirror
+                    // identically. Hidden from VoiceOver: it is a spacer, not content.
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                    // The CHARGE/EFFORT/REST hero label is localized: the catalog key is the natural-case
+                    // domain word (Charge/Effort/Rest) and `.textCase(.uppercase)` does the uppercasing in
+                    // the current locale, so a de/es/ru build shows the translated word, not the English id.
+                    Text(Self.domainLabel(domain))
+                        .textCase(.uppercase)
+                        .font(StrandFont.overline)
+                        .tracking(StrandFont.overlineTracking)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .opacity(0.6)
+                }
+                .foregroundStyle(StrandPalette.textSecondary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(onOpenBreakdown == nil ? Self.domainGuideAccessibilityLabel(domain)
+                                                        : "See what shaped your Charge")
+            // Component 4, the real per-day source under the ring (only when this score has a value for
+            // the day AND we resolved its winner; a calibrating / empty ring shows no provenance badge).
+            // Apple Watch (M1): a watch-sourced score reads "Apple Watch" with its confidence bound to the
+            // shared ScoreStatePill dot/label, and a calibrating watch score shows "Needs more data" rather
+            // than a bare ring, the honest "the watch can't support this yet" state, never a fake number.
+            if let key = provenanceKey {
+                if ringHasValue(key), isWatchSourced(key) {
+                    VStack(spacing: 4) {
+                        SourceBadge("\(watchProvenanceLabel(key))", tint: StrandPalette.metricCyan)
+                        ScoreStatePill(watchScoreState(key))
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Source: Apple Watch")
+                } else if watchNeedsMoreData(key) {
+                    SourceBadge("Needs more data", tint: StrandPalette.textTertiary)
+                        .accessibilityLabel("Apple Watch. Needs more data to score this yet.")
+                } else if ringHasValue(key), let label = provenanceLabel(key) {
+                    SourceBadge("\(label)", tint: provenanceTint(key))
+                        .accessibilityLabel("Source: \(label)")
+                }
+            }
+            // LAST in the column, below the provenance badge rather than above it. The badges sit at the
+            // same height across the three columns and a caption on one of them must not push that
+            // column's badge a line lower than its neighbours'. The row is top-aligned and self-sizing
+            // (#762), so a caption grows the row and leaves every ring where it was.
+            if let caption {
+                // Bounded to the RING's width, not left to size itself. Unlike Android, whose three hero
+                // columns are laid out at a fixed `col` width, these columns take the width of what is in
+                // them — so an unbounded caption would widen this one on a longer translation and tip the
+                // trio off centre. Two lines at the ring's width fits the longest of them; the shrink is
+                // the same allowance the domain label above it already uses.
+                Text(caption)
+                    .font(StrandFont.footnote)
+                    .foregroundStyle(StrandPalette.textTertiary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.7)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: captionWidth)
+            }
+        }
+    }
+
+    /// Whether the score behind a provenance key has a real value for the selected day, gates the ring's
+    /// provenance badge so it only appears alongside an actual number (Charge = recovery, Rest = restScore).
+    private func ringHasValue(_ metricKey: String) -> Bool {
+        switch metricKey {
+        case "recovery":          return displayDay?.recovery != nil
+        case "sleep_performance": return restScore != nil
+        default:                  return false
+        }
+    }
+
+    /// Charge (recovery 0–100) hero ring, the premium animated GlowRing, with a calibrating / no-data
+    /// track when nil.
+    @ViewBuilder
+    private func chargeRing(score: Double?, d: DailyMetric?, diameter: CGFloat) -> some View {
+        if let s = score {
+            GlowRing(fraction: s / 100, value: s, format: { "\(Int($0.rounded()))" },
+                     color: StrandPalette.recoveryColor(s), diameter: diameter, lineWidth: diameter * 0.10)
+        } else if recoveryCalibration == nil, let carried = lastScoredCharge {
+            // #802: a CARRIED last-night Charge draws as a real (dimmed) ring, matching the Rest ring, rather
+            // than a bare number on a faint track, which read as broken next to Rest's filled ring. Same
+            // diameter, so the #762 self-sizing hero row is untouched; the dim + the row-level "Last night"
+            // caption already beneath the rings mark it as carried, not today's fresh score.
+            GlowRing(fraction: carried.value / 100, value: carried.value, format: { "\(Int($0.rounded()))" },
+                     color: StrandPalette.recoveryColor(carried.value), diameter: diameter, lineWidth: diameter * 0.10)
+                .opacity(0.8)
+        } else {
+            emptyHeroRing(diameter: diameter) { ringEmptyOverlay(d: d, diameter: diameter) }
+        }
+    }
+
+    /// Effort (strain) hero ring, honouring the 0–100 / WHOOP-0–21 toggle (#313). Integer on the 0–100
+    /// axis so it matches Charge/Rest; one decimal on the WHOOP 0–21 axis where the tenth matters.
+    @ViewBuilder
+    private func effortRing(d: DailyMetric?, diameter: CGFloat) -> some View {
+        if effortStrain(d) != nil, let gv = effortGaugeValue(d) {
+            GlowRing(fraction: gv / effortGaugeMax, value: gv,
+                     format: { effortScale == .whoop ? String(format: "%.1f", locale: AppLanguage.activeLocale, $0) : "\(Int($0.rounded()))" },
+                     color: StrandPalette.effortColor, diameter: diameter, lineWidth: diameter * 0.10)
+        } else {
+            emptyHeroRing(diameter: diameter) { ringNoData(diameter: diameter) }
+        }
+    }
+
+    /// Whether today's Rest is provisional because the strap still has records to send. Resolved once and
+    /// read by both surfaces that say so — the hero column's caption and the Rest tile's — so the two can
+    /// never disagree about the same moment.
+    private var restIsPendingSync: Bool {
+        Self.restPendingSync(restScore: restScore, backfilling: liveBackfillingFlag,
+                             historyPendingSync: liveHistoryPendingSyncFlag,
+                             isTodaySelected: selectedDayOffset == 0)
+    }
+
+    /// Rest (sleep composite 0–100) hero ring.
+    @ViewBuilder
+    private func restRing(diameter: CGFloat) -> some View {
+        // #1164/#2012: when the strap has banked records not yet offloaded, today's Rest is provisional —
+        // it may change once the full night lands and `analyzeRecent` re-scores it. That is now SAID, in
+        // the column's caption, rather than shown by withholding the number. Past days are final.
+        if let s = restScore {
+            GlowRing(fraction: s / 100, value: s, format: { "\(Int($0.rounded()))" },
+                     color: StrandPalette.restColor, diameter: diameter, lineWidth: diameter * 0.10)
+        } else if displayDay?.recovery != nil {
+            // #898: an aggregate-import user (a daily HRV/RHR import, no in-bed session) gets a Charge from
+            // WatchRecovery but NO sleep_performance, so Rest read a bare "No data" next to a lit Charge ,
+            // reading as broken. When a Charge IS present for the day but Rest is absent, say WHY honestly
+            // instead. We do NOT fabricate a Rest number , an aggregate genuinely has no scored night. A day
+            // with no Charge either (truly empty) still falls through to "No data". Mirrors Android.
+            emptyHeroRing(diameter: diameter) { ringNeedsTrackedNight() }
+        } else {
+            emptyHeroRing(diameter: diameter) { ringNoData(diameter: diameter) }
+        }
+    }
+
+    /// #898: the Rest ring's overlay when a Charge exists for the day but there's no scored sleep (the
+    /// aggregate-import case). Says why Rest is blank instead of a bare "No data", without fabricating a
+    /// number. Mirrors Android's RingNeedsTrackedNight.
+    @ViewBuilder
+    private func ringNeedsTrackedNight() -> some View {
+        VStack(spacing: 3) {
+            Text("Calibrating").font(StrandFont.headline).foregroundStyle(StrandPalette.textTertiary)
+                .lineLimit(1).minimumScaleFactor(0.7).fixedSize()
+            Text("needs a tracked night").font(StrandFont.footnote).foregroundStyle(StrandPalette.textSecondary)
+                .lineLimit(1).minimumScaleFactor(0.6).fixedSize()
+        }
+    }
+
+    /// The faint full-circle track with a centred overlay, shown when a score is still calibrating/absent.
+    @ViewBuilder
+    private func emptyHeroRing<Overlay: View>(diameter: CGFloat, @ViewBuilder overlay: () -> Overlay) -> some View {
+        ZStack {
+            Circle().stroke(StrandPalette.textPrimary.opacity(0.10),
+                            style: StrokeStyle(lineWidth: diameter * 0.10, lineCap: .round))
+            overlay()
+        }
+        .frame(width: diameter, height: diameter)
+    }
+
+    /// The effective Effort strain (NOOP 0–100 axis) the gauge shows. For TODAY this prefers the live
+    /// in-progress value computed over the day's HR (midnight→now) in `loadAll`, so the gauge reflects
+    /// the accumulating day rather than the last persisted daily row, which only refreshes when the
+    /// heavy daily pass runs, so early in the day the stored row is yesterday's Effort or a stale 0.0
+    /// (#402). Falls back to the stored `strain` when there isn't yet enough of today's HR to score
+    /// (StrainScorer.minReadings). Navigated past days always use the stored row.
+    private func effortStrain(_ d: DailyMetric?) -> Double? {
+        #if DEBUG
+        // DEBUG promo harness: pin Effort (NOOP 0–100 axis) to the active frame's value. This single
+        // point feeds the hero ring AND every Effort read-out, so they stay consistent. No-op when no
+        // `--demo-hour` frame is active. Charge/Rest are intentionally left at their seeded values.
+        if let f = DemoDayHarness.active { return f.effort }
+        #endif
+        // The never-drop floor and the live/stored preference both live in `StrainScorer.effectiveEffort`
+        // (#1001), shared with the Kotlin twin so the two platforms cannot resolve Effort differently.
+        // `d` (displayDay) for today is ALWAYS today's row or nil, never a prior day, so the floor cannot
+        // resurrect a stale day; it only stops a read-out dropping below what today has already earned.
+        return StrainScorer.effectiveEffort(live: selectedDayOffset == 0 ? liveTodayStrain : nil,
+                                            stored: d?.strain)
+    }
+
+    /// When TODAY's Effort scores a genuine near-zero, there's enough HR to score, but it never
+    /// crossed the cardiovascular "effort zone" (~50% of heart-rate reserve), explain the 0 instead
+    /// of leaving a bare number that reads as a fault (#482/#480). A low-HR day honestly earns ~0, the
+    /// same as a WHOOP low-strain day; the 5/MG just hits it more often (sparser HR, lower daytime
+    /// peaks). Only for today, only when the score is ~0 and a score exists (a no-data ring shows its
+    /// own overlay, a past day isn't annotated).
+    private var effortZeroNote: String? {
+        guard selectedDayOffset == 0, let s = effortStrain(displayDay), s < 1.0 else { return nil }
+        return String(localized: "No cardio load yet. Effort builds once your heart rate climbs into your effort zone (around 50% of your heart-rate reserve). A calm day honestly reads near zero.")
+    }
+
+    /// Strain value to feed the Effort gauge, on the SELECTED display scale (#313). The effective
+    /// `strain` is on NOOP's 0–100 Effort axis; `UnitFormatter.effortValue` converts it to the
+    /// user's chosen scale (0–100 native, or ×21/100 down to WHOOP's 0–21) so the arc + number
+    /// match the rest of the app's Effort read-outs. Pairs with `effortGaugeMax` for the "of N".
+    private func effortGaugeValue(_ d: DailyMetric?) -> Double? {
+        effortStrain(d).map { UnitFormatter.effortValue($0, scale: effortScale) }
+    }
+
+    /// The Effort gauge's scale maximum, 100 on NOOP's native axis, 21 on the WHOOP axis. Drives
+    /// the arc fraction and the gauge's "of N" caption so both follow the toggle (#313).
+    private var effortGaugeMax: Double { effortScale == .whoop ? 21 : 100 }
+
+    /// Honest overlay shown over the Charge ring when today's recovery is nil: either the calibrating
+    /// count or No data. The carried last-scored Charge case is NOT handled here anymore: chargeRing now
+    /// intercepts it and draws a dimmed FILLED ring (so it reads like the Rest ring, not a bare number on
+    /// an empty track, #802). This overlay therefore only covers the calibrating and no-data cases.
+    @ViewBuilder
+    private func ringEmptyOverlay(d: DailyMetric?, diameter: CGFloat) -> some View {
+        VStack(spacing: 3) {
+            if let n = recoveryCalibration {
+                // "Calibrating" is a long word for the ring's interior, it reads as the centre label, with
+                // the same lineLimit/scaleFactor guard so it never wraps, then its "N of 4" subtitle below.
+                Text("Calibrating").font(StrandFont.headline).foregroundStyle(StrandPalette.textPrimary)
+                    .lineLimit(1).minimumScaleFactor(0.7).fixedSize()
+                // #1816's lesson on a second tile: a bare "2 of 4" under "Calibrating" is read as DAYS,
+                // and a wearer five days in reports it stuck. It counts NIGHTS THAT BANKED A USABLE HRV
+                // (`Baselines.update` only advances `nValid` for a non-nil in-range value), so a week of
+                // wear with three R-R-less nights genuinely sits at 2. Naming the unit is the whole fix:
+                // the number is right, the reader's unit was not.
+                Text("\(n) of \(Baselines.minNightsSeed) nights").font(StrandFont.footnote)
+                    .foregroundStyle(StrandPalette.textSecondary)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            } else {
+                ringNoData(diameter: diameter)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func ringNoData(diameter: CGFloat) -> some View {
+        // "No data" reads as the centre label at the same weight family as the ring numbers. lineLimit +
+        // fixedSize so a small flanking ring (Rest/Effort) never wraps it mid-word inside the ring's narrow
+        // interior (#495/#549).
+        Text("No data").font(StrandFont.headline).foregroundStyle(StrandPalette.textSecondary)
+            .lineLimit(1).minimumScaleFactor(0.7).fixedSize()
+    }
+
+    // MARK: HEART RATE, today's continuous HR, off the strap's own ~1Hz history.
+
+    /// The Today HR card's empty-state heading, which states what the bucket read returned and nothing
+    /// else. It used to open "Calibrating" and assert that nothing had been banked today, neither of which
+    /// is established here: the gate is simply that the active-strap-plus-imports union came back with
+    /// under two buckets. Nothing on that branch knows whether a strap is calibrating, whether it has
+    /// offloaded, or whether rows sit under a source this union cannot see, and a card naming a cause it
+    /// has not checked sends a reader looking in the wrong place. One stored block is not "no heart rate"
+    /// either, so it gets its own line rather than being rounded down to zero. Android twin: the `when` in
+    /// `HeartRateTrendCard`'s empty branch.
+    private var hrEmptyTitle: String {
+        if selectedDayOffset != 0 { return String(localized: "No heart rate for this day") }
+        if hrPoints.count == 1 { return String(localized: "One five-minute block of heart rate today") }
+        return String(localized: "No heart rate stored for today yet")
+    }
+
+    /// The line under `hrEmptyTitle`: what would put a curve here, without claiming why there is not one.
+    private var hrEmptyDetail: String {
+        if selectedDayOffset != 0 { return String(localized: "Step back to a day the strap was worn.") }
+        if hrPoints.count == 1 { return String(localized: "The curve needs two of them to draw a line.") }
+        return String(localized: "The curve draws once the strap offloads, or once an import brings one in.")
+    }
+
+    /// A full-width 24-hour heart-rate trend, plotted from 5-minute bucket means of the strap's
+    /// `hrSample` history (offloaded even while the app was closed, so the day reads continuously).
+    /// When there are fewer than two buckets it shows an explicit calibrating/empty card rather than
+    /// vanishing , a sparse day used to render NOTHING, which read as a frozen graph (#863). Mirrored on
+    /// Android (TodayScreen.kt HeartRateTrendCard).
+    @ViewBuilder
+    private var heartRateTrendSection: some View {
+        if hrPoints.count > 1 {
+            let v = hrPoints.map(\.value)
+            VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                SectionHeader("Heart Rate", overline: "\(selectedDayOverline)")
+                ChartCard(
+                    title: "Beats per minute",
+                    subtitle: selectedDayOffset == 0 ? String(localized: "5-minute average · since midnight") : String(localized: "5-minute average · selected day"),
+                    trailing: v.last.map { String(localized: "\(Int($0.rounded())) bpm") },
+                    tint: StrandPalette.metricRose
+                ) {
+                    OverviewHRChart(
+                        points: hrPoints,
+                        sleep: sleepSpan,
+                        workouts: workoutSpans,
+                        recovery: recoveryMarker,
+                        effort: effortMarker,
+                        gradient: Gradient(colors: [StrandPalette.metricRose.opacity(0.55), StrandPalette.metricRose]),
+                        valueRange: hrRange(v),
+                        xRange: hrAxis,
+                        height: NoopMetrics.chartHeight,
+                        // #829 - pinch/drag zoom over the loaded day. The bound window narrows the visible
+                        // x-domain only (no DB re-read); zoomBounds clamps it to the loaded day and keeps the
+                        // points at full resolution while zoomed.
+                        zoomDomain: $hrZoomDomain,
+                        zoomBounds: hrAxis,
+                        valueFormat: { String(localized: "\(Int($0.rounded())) bpm") },
+                        dateFormat: { Self.hrTimeFmt.string(from: $0) }
+                    )
+                    // #829 follow-up: publish the chart's frame (in the shared day-swipe space) so the
+                    // page-level day-swipe can mask itself over the chart, giving the pinch/pan/double-tap
+                    // exclusive ownership of touches that start here. Zero-impact reader: a clear
+                    // background adds no visual and no intrinsic size, and the frame is content-relative,
+                    // so scrolling never re-publishes it (mirrors the HeroRingRowWidthKey pattern).
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: HRChartFrameKey.self,
+                                                   value: geo.frame(in: .named(Self.daySwipeSpace)))
+                        }
+                    )
+                } footer: {
+                    ChartFooter([
+                        // #2032: Min and Max come from the SAMPLES, not from the mean curve above them.
+                        // They fall back to the curve only if the extremes are somehow absent, which
+                        // cannot happen on this branch since the buckets that built `v` carry them.
+                        ("Min", "\(Int((hrDayMin ?? v.min() ?? 0).rounded()))"),
+                        ("Avg", "\(Int((v.reduce(0, +) / Double(v.count)).rounded()))"),
+                        ("Max", "\(Int((hrDayMax ?? v.max() ?? 0).rounded()))"),
+                    ])
+                }
+                // #829 - pinch/drag hint + Reset, OUTSIDE the card (the card force-fits its chart() closure
+                // to chartHeight, so an in-card hint would be squashed; the Deep Timeline places its hint
+                // outside the card for the same reason).
+                hrZoomHint
+            }
+        } else {
+            // #863: an empty / single-bucket day. An empty curve early on isn't a fault, so say what the
+            // read came back with instead of leaving a blank where the chart was (which read as the graph
+            // freezing). We don't silently swap in another day's curve here; the honest empty state is the
+            // parity-matched fix. The wording lives in `hrEmptyTitle` / `hrEmptyDetail`, which say what was
+            // found rather than why. Mirrors the Android HeartRateTrendCard empty branch.
+            VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                SectionHeader("Heart Rate", overline: "\(selectedDayOverline)")
+                ChartCard(
+                    title: "Beats per minute",
+                    subtitle: hrEmptyTitle,
+                    trailing: nil,
+                    tint: StrandPalette.metricRose
+                ) {
+                    Text(hrEmptyDetail)
+                        .font(StrandFont.footnote)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .multilineTextAlignment(.center)
+                }
+            }
+        }
+    }
+
+    /// #829 - the affordance row under the Today HR chart: teaches pinch/drag, and (once zoomed) shows a
+    /// Reset link beside it that mirrors the chart's own double-tap reset. Decorative icon hidden from
+    /// VoiceOver; the Reset button stays a real focusable control. Only the wording differs by platform
+    /// (macOS has drag-pan + double-tap here, no pinch).
+    @ViewBuilder private var hrZoomHint: some View {
+        HStack(spacing: NoopMetrics.space2) {
+            Image(systemName: hrZoomDomain == nil
+                  ? "arrow.up.left.and.arrow.down.right"
+                  : "arrow.down.right.and.arrow.up.left")
+                .font(StrandFont.footnote.weight(.semibold))
+                .accessibilityHidden(true)
+            #if os(macOS)
+            Text(hrZoomDomain == nil
+                 ? String(localized: "Drag to pan · double-tap to reset")
+                 : String(localized: "Zoomed in · drag to pan"))
+            #else
+            Text(hrZoomDomain == nil
+                 ? String(localized: "Pinch to zoom · drag to pan")
+                 : String(localized: "Zoomed in · drag to pan"))
+            #endif
+            Spacer()
+            if hrZoomDomain != nil {
+                Button("Reset") { resetHrZoom() }
+                    .font(StrandFont.footnote)
+                    .foregroundStyle(StrandPalette.accent)
+                    .buttonStyle(.plain)
+            }
+        }
+        .font(StrandFont.footnote)
+        .foregroundStyle(StrandPalette.textTertiary)
+        .padding(.top, NoopMetrics.space1 / 2)
+    }
+
+    /// Drop the Today HR zoom back to the full day, snapping when Reduce Motion is on (#829).
+    private func resetHrZoom() {
+        withAnimation(NoopMotion.gated(StrandMotion.interactive, reduced: reduceMotion)) {
+            hrZoomDomain = nil
+        }
+    }
+
+    /// #829 - keep a Today HR zoom window valid as the loaded axis changes across reloads. Pure +
+    /// unit-testable so the rule can't drift. nil zoom stays nil. When the day's START moves (a day step =
+    /// a genuinely different day), the zoom is dropped (nil) so the new day opens at full scale. When only
+    /// the END extended on the SAME day (today's window growing toward `now`), the existing zoom is kept but
+    /// re-clamped into the grown bounds preserving its span, so a live refresh never yanks the user out of
+    /// their zoom and the window can never sit outside the day. `oldAxis == nil` (first load) keeps the zoom
+    /// re-clamped into the new bounds. Reuses `OverviewHRChart.panned(deltaSeconds: 0)` as the pure clamp.
+    static func reclampHrZoom(_ zoom: ClosedRange<Date>?,
+                              oldAxis: ClosedRange<Date>?,
+                              newAxis: ClosedRange<Date>) -> ClosedRange<Date>? {
+        guard let zoom else { return nil }
+        // A moved start means we stepped to a different day, so open it un-zoomed.
+        if let oldAxis, oldAxis.lowerBound != newAxis.lowerBound { return nil }
+        // Same day (or first load): re-clamp the kept window into the current bounds, span preserved.
+        return OverviewHRChart.panned(zoom, deltaSeconds: 0, bounds: newAxis)
+    }
+
+    /// Padded HR axis range so the line never sits flush against an edge (mirrors MetricExplorer.valueRange).
+    private func hrRange(_ v: [Double]) -> ClosedRange<Double> {
+        guard let lo = v.min(), let hi = v.max() else { return 40...120 }
+        if hi <= lo { return (lo - 5)...(hi + 5) }
+        let span = hi - lo
+        return (lo - span * 0.12)...(hi + span * 0.12)
+    }
+
+    // MARK: Overview HR markers (sleep band · workout glyphs · Charge / Effort)
+
+    /// The HR chart's x-window, derived from the loaded points (used to scope workout glyphs).
+    private var hrWindow: ClosedRange<Date>? {
+        guard let lo = hrPoints.first?.date, let hi = hrPoints.last?.date, lo < hi else { return nil }
+        return lo...hi
+    }
+
+    /// "H:MM" for a duration in seconds (e.g. a 6h06m night → "6:06").
+    private func hoursMinutes(_ seconds: Int) -> String {
+        let h = max(0, seconds) / 3600, m = (max(0, seconds) % 3600) / 60
+        return "\(h):\(String(format: "%02d", m))"
+    }
+
+    /// Last night's sleep as a shaded band, labelled with its duration.
+    private var sleepSpan: OverviewHRChart.SleepSpan? {
+        guard let s = sleepToday else { return nil }
+        // Use the EFFECTIVE onset so a hand-corrected bedtime shows the same band/duration here as on
+        // the Sleep tab (not the detected onset). (#318)
+        return .init(
+            start: Date(timeIntervalSince1970: TimeInterval(s.effectiveStartTs)),
+            end: Date(timeIntervalSince1970: TimeInterval(s.endTs)),
+            label: hoursMinutes(s.endTs - s.effectiveStartTs)
+        )
+    }
+
+    /// Each workout overlapping the HR window, as a sport glyph anchored at its HR peak.
+    private var workoutSpans: [OverviewHRChart.WorkoutSpan] {
+        guard let win = hrWindow else { return [] }
+        return workouts.compactMap { w in
+            let start = Date(timeIntervalSince1970: TimeInterval(w.startTs))
+            let end = Date(timeIntervalSince1970: TimeInterval(w.endTs))
+            guard end >= win.lowerBound, start <= win.upperBound else { return nil }
+            return .init(start: start, end: end, symbol: sportSymbol(w.sport))
+        }
+    }
+
+    /// "Charge" marker (NOOP's name for recovery) at wake time (sleep end), else at the window start.
+    /// Hidden while calibrating.
+    private var recoveryMarker: OverviewHRChart.EdgeMarker? {
+        guard let rec = displayDay?.recovery else { return nil }
+        let at = sleepToday.map { Date(timeIntervalSince1970: TimeInterval($0.endTs)) }
+            ?? hrPoints.first?.date
+        guard let date = at else { return nil }
+        return .init(date: date, label: String(localized: "\(Int(rec.rounded()))% Charge"),
+                     color: StrandPalette.recoveryColor(rec), alignment: .leading)
+    }
+
+    /// "Effort" marker pinned to the right edge (latest HR sample). Routed through the SAME formatter
+    /// as the Effort tile (`UnitFormatter.effortDisplay`) so it honours the 0–100 / WHOOP-0–21 scale
+    /// preference (#268) and reads identically, the stored strain is on the 0–100 axis, so a morning
+    /// "21.2" is 21.2-of-100, not WHOOP's near-max 21-of-21.
+    private var effortMarker: OverviewHRChart.EdgeMarker? {
+        // #1001: the resolved Effort, not the daily row. Reading `displayDay.strain` here put the badge a
+        // whole active morning behind the hero ring, which resolves through the same `effortStrain`.
+        guard let strain = effortStrain(displayDay), let date = hrPoints.last?.date else { return nil }
+        return .init(date: date,
+                     label: String(localized: "\(UnitFormatter.effortDisplay(strain, scale: effortScale)) Effort"),
+                     color: StrandPalette.effortTint(fraction: strain / StrainScorer.maxStrain), alignment: .trailing)
+    }
+
+    // MARK: (b) METRICS, one uniform grid of 104pt StatTiles, every cell filled.
+
+    @ViewBuilder
+    private var metricsSection: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+            // The section header keeps its "14-day trend" trailing label; an Edit control sits beside it
+            // to open the local layout editor (#251). No new nav destination, a sheet over Today.
+            HStack(alignment: .firstTextBaseline) {
+                SectionHeader("Key Metrics", overline: "\(selectedDayOverline)", trailing: String(localized: "14-day trend"))
+                Button {
+                    customizationDestination = .keyMetrics
+                } label: {
+                    Label(String(localized: "Edit").uppercased(), systemImage: "slider.horizontal.3")   // #492/#563: uppercase to match
+                        .font(StrandFont.footnote)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(StrandPalette.accent)
+                .accessibilityLabel("Edit Key Metrics")
+                .help("Choose which Key Metrics show and reorder them")
+            }
+            // Render the enabled tiles in the saved order; an empty layout still shows the default set.
+            // S5: cap the grid to the first `metricsCollapsedCap` tiles behind a "Show all metrics" expander.
+            // This collapses OVERFLOW ONLY (the visible tiles stay in the user's saved order), and no
+            // pinned/selected tile is dropped or reordered (#251); the rest just fold until the expander.
+            LazyVGrid(columns: grid, alignment: .leading, spacing: NoopMetrics.gap) {
+                ForEach(visibleKeyMetrics) { metric in
+                    // Pin every tile to one height so the grid reads as an even matrix. A LazyVGrid only
+                    // offers a cell its own content height, so maxHeight: .infinity never stretched a
+                    // shorter tile up to its row-mate: a tile carrying a sparkline (e.g. Rest) sat taller
+                    // than a plain-value one and the row looked ragged. A single fixed height fixes that,
+                    // and holds up as text scales because it clears the tallest tile layout.
+                    keyMetricTile(metric)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: NoopMetrics.keyMetricTileHeight)
+                }
+            }
+            if metricsHasOverflow {
+                metricsExpander
+            }
+        }
+    }
+
+    /// S5: the Key-Metric tiles actually rendered: all of them when expanded, else the first
+    /// `metricsCollapsedCap` (overflow folds behind the expander). Order is the user's saved order, sliced
+    /// from the front, so a pinned tile is never dropped or reordered (#251); only the tail collapses.
+    private var visibleKeyMetrics: [KeyMetric] {
+        let all = enabledKeyMetrics
+        if metricsExpanded || all.count <= Self.metricsCollapsedCap { return all }
+        return Array(all.prefix(Self.metricsCollapsedCap))
+    }
+
+    /// True when there are more enabled tiles than the collapsed cap, so the expander is worth showing.
+    private var metricsHasOverflow: Bool { enabledKeyMetrics.count > Self.metricsCollapsedCap }
+
+    /// S5: the "Show all metrics" / "Show fewer" expander under the capped grid. Toggles `metricsExpanded`
+    /// only; it never changes WHICH tiles are enabled or their order (that stays the #251 editor's job).
+    private var metricsExpander: some View {
+        let hidden = max(0, enabledKeyMetrics.count - Self.metricsCollapsedCap)
+        return Button {
+            withAnimation(StrandMotion.interactive) { metricsExpanded.toggle() }
+        } label: {
+            HStack(spacing: 6) {
+                Text(metricsExpanded
+                     ? String(localized: "Show fewer")
+                     : String(localized: "Show all metrics"))
+                    .font(StrandFont.footnote)
+                if !metricsExpanded {
+                    Text("\(hidden)")
+                        .font(StrandFont.captionNumber)
+                        .foregroundStyle(StrandPalette.textTertiary)
+                }
+                Image(systemName: metricsExpanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 11, weight: .bold))
+            }
+            .foregroundStyle(StrandPalette.accent)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(metricsExpanded
+                            ? String(localized: "Show fewer metrics")
+                            : String(localized: "Show all metrics, \(hidden) more"))
+    }
+
+    /// A carried recovery-vital tile's (value, caption): today's own value wins (with the metric's
+    /// static unit caption); otherwise, when we're carrying the last scored day (#543), the PRIOR row's
+    /// value with a "Last night · <date>" caption so the whole recovery side stays consistent rather than
+    /// blanking to ", " at the rollover. A metric the carried row genuinely lacks (e.g. SpO₂ on a BLE-only
+    /// night) still falls through to ", " with its unit caption, we never fabricate the new day's value.
+    /// `format` renders the stored Double; `today`/`prior` pull the metric off a row (Int metrics map up).
+    private func carriedVital(
+        unit: String,
+        today: Double?,
+        prior: (DailyMetric) -> Double?,
+        perField: DailyMetric? = nil,
+        format: (Double) -> String
+    ) -> (value: String, caption: String?) {
+        if let v = today { return (format(v), unit) }
+        if let p = lastScoredRecoveryDay, let v = prior(p) {
+            return (format(v), carriedCaption(p))
+        }
+        // PER-FIELD carry: the whole-row carry above (`lastScoredRecoveryDay`) can land on a row whose field
+        // is nil (the engine writes spo2Pct = nil on computed "-noop" rows), so fall through to the freshest
+        // strictly-prior row that HAS this field, stamped with its OWN carried date. Tried after the whole-row
+        // carry so a genuine last-scored-night reading keeps its caption. Mirrors the Android per-field carry.
+        if let pf = perField, let v = prior(pf) {
+            return (format(v), carriedCaption(pf))
+        }
+        // H10, an empty vital on TODAY reads honestly ("After tonight's sleep") instead of a lone unit
+        // beside a bare ", ", which looked like a fault; a navigated PAST day keeps the plain unit (it's
+        // genuinely missing data the user can't act on now). Pure copy via `emptyVitalCaption`.
+        if let honest = Self.emptyVitalCaption(unit: unit, isToday: selectedDayOffset == 0) {
+            return ("—", honest)
+        }
+        return ("—", unit)
+    }
+
+    /// One Key-Metric tile, keyed so the grid can be filtered + reordered per the saved layout (#251).
+    /// Each case is byte-for-byte the tile that used to be hard-coded in the grid, the refactor only
+    /// changes WHICH tiles render and in WHAT order, never how an individual tile looks.
+    @ViewBuilder
+    private func keyMetricTile(_ metric: KeyMetric) -> some View {
+        let d = displayDay
+        let aLatest = appleDays.last
+        switch metric {
+        case .charge:
+            // Order of precedence: today's own scored recovery → mid-calibration "N of 4" → the last
+            // scored day carried over ("Last night · <date>", #543) so a post-rollover today that
+            // isn't scored yet keeps a real Charge instead of a bare "No Data" while live HR ticks →
+            // ", " only when there is genuinely nothing banked anywhere. The carry-over shows the PRIOR
+            // value labelled as prior, it never fabricates a number for the new day.
+            let carried = lastScoredCharge
+            StatTile(
+                label: "Charge",
+                value: d?.recovery.map { "\(Int($0.rounded()))%" }
+                    ?? recoveryCalibration.map { "\($0)/\(Baselines.minNightsSeed)" }
+                    ?? carried.map { "\(Int($0.value.rounded()))%" } ?? "—",
+                // Component 2: never a bare blank, when there's no number, no calibration count and
+                // nothing to carry, the caption states the honest "Needs the strap" rather than nothing.
+                caption: d?.recovery.map { StrandPalette.recoveryState($0).capitalized }
+                    ?? recoveryCalibration.map { _ in String(localized: "Calibrating") }
+                    ?? carried.map { $0.caption }
+                    ?? Self.needsStrapCaption,
+                accent: d?.recovery.map { StrandPalette.recoveryColor($0) }
+                    ?? carried.map { StrandPalette.recoveryColor($0.value) } ?? StrandPalette.textPrimary,
+                sparkline: sparks["recovery"],
+                sparkColor: StrandPalette.accent
+            )
+        case .effort:
+            // Unscored TODAY → a short "building" hint instead of the "of N" axis caption, so a
+            // fresh user reads "coming" not "broken" (#527); a scored day keeps "of N".
+            // #1001: resolve through `effortStrain` so this tile shows the hero ring's figure. Reading
+            // `d.strain` straight off the daily row left it behind by the whole morning on an active day.
+            let effort = effortStrain(d)
+            StatTile(
+                label: "Effort",
+                value: effort.map { UnitFormatter.effortDisplay($0, scale: effortScale) } ?? "—",
+                caption: effort != nil ? String(localized: "of \(UnitFormatter.effortScaleMax(effortScale))")
+                                       : (buildingHint(.effort) ?? String(localized: "of \(UnitFormatter.effortScaleMax(effortScale))")),
+                accent: effort.map { StrandPalette.effortTint(fraction: $0 / StrainScorer.maxStrain) } ?? StrandPalette.textPrimary,
+                sparkline: sparks["strain"],
+                sparkColor: StrandPalette.strain066,
+                // Inline ⓘ in the tile header (not a corner overlay) so it never sits over the value (#495).
+                accessory: { scoreInfoButton(.effort) }
+            )
+        case .rest:
+            // #1164/#2012: a provisional Rest is SAID to be provisional, in the caption, rather than
+            // withheld. Blanking the number too left a user who had slept, and whose score was computed,
+            // looking at "—" for as long as the strap had anything left to send, which on a continuously
+            // banking strap is most of the day. Past days are final, so the state is today-only.
+            //
+            // Unscored TODAY → "building, wear it tonight" instead of a lone caption (#527); a scored day
+            // keeps its sleep-duration / efficiency caption.
+            StatTile(
+                label: "Rest",
+                value: restScore.map { "\(Int($0.rounded()))%" } ?? "—",
+                // Component 2: a scored day shows its duration/efficiency caption; an unscored TODAY shows
+                // the "building" hint; a past day with no Rest falls to the honest "Needs the strap" rather
+                // than a bare blank, so the tile always carries a state.
+                caption: restIsPendingSync
+                    ? String(localized: "Pending sync · strap history still offloading")
+                    : (restScore != nil ? restCaption(d)
+                        : (buildingHint(.rest) ?? restCaption(d) ?? Self.needsStrapCaption)),
+                accent: restScore.map { StrandPalette.recoveryColor($0) } ?? StrandPalette.textPrimary,
+                // The Rest composite (0–100) trend, not raw sleep minutes, tracks the score above (#614).
+                sparkline: sparks["sleep_performance"],
+                sparkColor: StrandPalette.metricPurple,
+                // Inline ⓘ in the tile header (not a corner overlay) so it never sits over the value (#495).
+                accessory: { scoreInfoButton(.rest) }
+            )
+        case .hrv:
+            // Carry the last scored night's HRV at the rollover (#543), today's wins, the carried value
+            // is stamped "Last night · <date>", and a never-scored metric still shows ", ".
+            let hrv = carriedVital(unit: "ms", today: d?.avgHrv,
+                                   prior: { $0.avgHrv }, format: { "\(Int($0.rounded()))" })
+            StatTile(
+                label: "HRV",
+                value: hrv.value,
+                caption: hrv.caption,
+                accent: hrv.value == "—" ? StrandPalette.textPrimary : StrandPalette.metricPurple,
+                sparkline: sparks["hrv"],
+                sparkColor: StrandPalette.metricPurple
+            )
+        case .restingHr:
+            let rhr = carriedVital(unit: "bpm", today: d?.restingHr.map(Double.init),
+                                   prior: { $0.restingHr.map(Double.init) }, format: { "\(Int($0.rounded()))" })
+            StatTile(
+                label: "Resting HR",
+                value: rhr.value,
+                caption: rhr.caption,
+                accent: rhr.value == "—" ? StrandPalette.textPrimary : StrandPalette.metricRose,
+                sparkline: sparks["rhr"],
+                sparkColor: StrandPalette.metricRose
+            )
+        case .bloodOxygen:
+            // PER-FIELD carry (perField: lastSpo2Day): the whole-row `lastScoredRecoveryDay` carry lands on a
+            // row whose spo2Pct is nil (computed rows never bank a percentage), so the tile falls through to
+            // the last row that actually has a reading. Mirrors the Android Blood Oxygen tile's spo2CarryDay.
+            let spo2 = carriedVital(unit: "SpO₂", today: d?.spo2Pct,
+                                    prior: { $0.spo2Pct }, perField: lastSpo2Day,
+                                    format: { String(format: "%.0f%%", locale: AppLanguage.activeLocale, $0) })
+            // #103/queue-11a: SpO₂ candidate fallback. When spo2Pct is nil AND the experimental toggle is
+            // ON, surface the device's own nightly candidate mean — WHOOP's `spo2_candidate_82` V18Aux
+            // byte, or an Oura ring's ceiling@100 `0x6F` mean (device-conditional, see
+            // IntelligenceEngine) — as a "strap estimate (unverified)" so the tile shows a number instead
+            // of "—". Neither candidate is a validated calibration (WHOOP: split cross-device evidence,
+            // corr +0.99 on 8 nights but 2 nights moved opposite on the original device; Oura: n=3
+            // full-tier same-night comparisons as of 2026-08-22, OURA_PROTOCOL.md §6.5.0), so both ship
+            // behind this one default-off toggle and neither is ever written to `spo2Pct` (CLAUDE.md
+            // derived-biosignal rule). The sparkline switches to the candidate trend when the fallback is
+            // active. When the toggle is ON but NO candidate data exists (no in-band reading for this
+            // owner's device, or the engine hasn't re-scored yet), show "toggle ON · no estimate yet" so
+            // the user can tell "toggle off" apart from "toggle on but no data" — a silent blank reads as
+            // broken.
+            let spo2CandidateOn = PuffinExperiment.spo2CandidateDisplayEnabled
+            let candidateTail = spo2CandidateOn ? sparks["spo2_candidate"]?.last : nil
+            let spo2Value = spo2.value == "—" && candidateTail != nil
+                ? String(format: "%.0f%%", locale: AppLanguage.activeLocale, candidateTail!)
+                : spo2.value
+            let spo2Caption: String = spo2.value == "—" && candidateTail != nil
+                ? String(localized: "strap estimate (unverified)")
+                : (spo2.value == "—" && spo2CandidateOn
+                   ? String(localized: "toggle ON · no estimate yet")
+                   : (spo2.caption ?? ""))
+            StatTile(
+                label: "Blood Oxygen",
+                value: spo2Value,
+                caption: spo2Caption,
+                accent: spo2Value == "—" ? StrandPalette.textPrimary : StrandPalette.metricCyan,
+                sparkline: spo2.value == "—" && candidateTail != nil ? sparks["spo2_candidate"] : sparks["spo2"],
+                sparkColor: StrandPalette.metricCyan
+            )
+        case .respiratory:
+            // Respiratory keeps its sparkline-tail fallback for a NON-carrying today (a sparse-but-recent
+            // value still reads); when carrying, the prior scored night's respiratory is shown + stamped.
+            let respCarry = carriedVital(unit: "rpm", today: d?.respRateBpm,
+                                         prior: { $0.respRateBpm }, format: { String(format: "%.1f", locale: AppLanguage.activeLocale, $0) })
+            let respValue = respCarry.value == "—" && lastScoredRecoveryDay == nil
+                ? latestString("resp_rate", decimals: 1) : respCarry.value
+            StatTile(
+                label: "Respiratory",
+                value: respValue,
+                // When the sparkline-tail fallback surfaces a real value (respValue ≠ ", " while respCarry
+                // was empty), use the plain "rpm" caption, not carriedVital's empty "After tonight's sleep"
+                // state, so the caption matches the shown number (H10 mustn't mislabel a real value).
+                caption: (respValue != "—" && respCarry.value == "—") ? "rpm" : respCarry.caption,
+                accent: respValue == "—" ? StrandPalette.textPrimary : StrandPalette.accent,
+                sparkline: sparks["resp_rate"],
+                sparkColor: StrandPalette.accent
+            )
+        case .steps:
+            // Prefer a REAL step count: the strap's own @57 counter (DailyMetric.steps, WHOOP 5/MG),
+            // then Apple Health FOR THE SELECTED DAY (#589, when the user imported phone steps for this
+            // day, show THAT number directly, not the strap estimate), then the loaded Apple-Health steps
+            // sparkline tail as a last-resort recent value. Only when a day has NONE of those real sources
+            // do we fall back to the on-device ESTIMATE (steps_est) a WHOOP 4.0 user gets, flagged "est."
+            // so it's never mistaken for a measured count. Mirrors Android (#276/#150).
+            // #843/#813, a day shows a REAL count only from the strap (@57) or a SAME-DAY phone import.
+            // Never the latest imported Apple-Health row (it can be days stale) or the sparkline tail (that
+            // is the most-recent value, not this day's): both froze the tile on an old import. Otherwise
+            // fall through to the on-device estimate ("est."). Mirrors Android stepsForDay (#276/#150).
+            let appleStepsForDay = appleDays.last(where: { $0.day == selectedDayKey })?.steps
+            let realSteps: String? = (d?.steps).map { intString(Double($0)) }
+                ?? appleStepsForDay.map { intString(Double($0)) }
+            let estSteps = stepsEstByDay[selectedDayKey]
+            // H6, only an ESTIMATED day (no real strap/phone count, so the on-device estimate filled in)
+            // gets the calibration entry; a real measured count needs no calibration.
+            let isEstimated = realSteps == nil && estSteps != nil
+            // #589, when the tile would be BLANK on a strap that estimates steps (a WHOOP 4.0 sends no
+            // step count) explain WHY rather than a bare "—", and still expose the ⚙︎ so the user can reach
+            // the sheet to set a manual coefficient. #1491: this used to require calibration state to
+            // already exist, which excluded every 4.0 owner who had not calibrated yet — see
+            // `stepsPipelineActive`.
+            let needsCalibration = realSteps == nil && estSteps == nil
+                && stepsPipelineActive(hasDayData: d != nil)
+            StatTile(
+                label: "Steps",
+                value: realSteps ?? estSteps.map { intString(Double($0)) } ?? "—",
+                // An estimated day reads "est." plus the calibration STATUS (k / days / confidence) so a
+                // frozen-looking estimate self-explains (#760/#792); a not-yet-calibrated day says how many
+                // more phone-counted days are needed (so a blank tile is never silently unexplained, #589).
+                caption: realSteps != nil ? String(localized: "today")
+                    : (estSteps != nil ? stepsEstimateCaption
+                       : (needsCalibration ? stepsCalibrationCaption : String(localized: "today"))),
+                accent: (realSteps != nil || estSteps != nil) ? StrandPalette.metricCyan : StrandPalette.textPrimary,
+                sparkline: sparks["steps"],
+                sparkColor: StrandPalette.metricCyan,
+                // H6, an estimated (or awaiting-calibration) steps tile carries a small ⚙︎ that opens the
+                // steps-calibration sheet (the SAME one Settings hosts), so a WHOOP 4.0 user can tune or
+                // hand-set the estimate from here even before enough auto-fit days exist (#589).
+                // #316, a day with a REAL measured count (not an estimate) and a known @63 activity class
+                // instead shows a small still/walk/run glyph, so the tile quietly says what the wrist was
+                // doing. The two are mutually exclusive (the gear is only for estimated/blank days), so they
+                // never collide in the single accessory slot.
+                accessory: {
+                    if isEstimated || needsCalibration {
+                        stepsCalibrationButton
+                    } else if realSteps != nil, let cls = stepActivityClassToday {
+                        stepActivityIcon(cls)
+                    }
+                }
+            )
+        case .weight:
+            StatTile(
+                label: "Weight",
+                value: weightTile(aLatest?.weightKg).value,
+                caption: weightTile(aLatest?.weightKg).caption,
+                accent: StrandPalette.accent,
+                sparkline: sparks["weight"],
+                sparkColor: StrandPalette.accent
+            )
+        case .calories:
+            StatTile(
+                label: "Calories",
+                value: caloriesValue(aLatest),
+                caption: String(localized: "active"),
+                accent: StrandPalette.metricAmber,
+                sparkline: sparks["active_kcal"],
+                sparkColor: StrandPalette.metricAmber
+            )
+        case .skinTemp:
+            // Added 2026-08-24 (queue 11c follow-up): first Key Metrics appearance for Skin Temp — was
+            // already a "Your Cards" tile (`DashboardCard.skinTemp`), never a Key Metrics one. Reuses the
+            // SAME value chain and `skinTempCardValue` formatter the "Your Cards" case above already
+            // uses, so the two tiles can never disagree.
+            let skinTempValue = skinTempLeadReading
+            StatTile(
+                label: "Skin Temp",
+                value: Self.skinTempCardValue(reading: skinTempValue, fahrenheit: temperatureUnit == .fahrenheit),
+                caption: skinTempValue == nil ? Self.needsStrapCaption : "",
+                accent: skinTempValue == nil ? StrandPalette.textPrimary : StrandPalette.metricAmber,
+                sparkline: sparks["skin_temp"],
+                sparkColor: StrandPalette.metricAmber
+            )
+        }
+    }
+
+    // MARK: (c) LAST WORKOUTS, SAME grid, uniform 104pt workout tiles.
+
+    /// Android's Today feed contract (`TodayScreen.recentCutoff`): sessions starting on or after the
+    /// start of the day 13 days back — 14 days counting today. Named rather than inlined so the window
+    /// is one thing on this platform too, and so the parity guard has something to point at.
+    static func recentWorkoutsFeed(_ rows: [WorkoutRow], now: Date = Date()) -> [WorkoutRow] {
+        let cal = Calendar.current
+        guard let cutoff = cal.date(byAdding: .day, value: -13, to: cal.startOfDay(for: now)) else { return rows }
+        let cutoffTs = Int(cutoff.timeIntervalSince1970)
+        return rows.filter { $0.startTs >= cutoffTs }
+    }
+
+    @ViewBuilder
+    private var workoutsSection: some View {
+        // #1702: window HERE, not on `workouts`. That array is shared — it also feeds the Data Sources
+        // Apple-workout count and the HR chart's sport glyphs, both all-time by design — so windowing it
+        // at the source would silently shrink two unrelated numbers on this same screen.
+        let recent = Self.recentWorkoutsFeed(workouts)
+        if !recent.isEmpty {
+            VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+                // "14 days" describes the window, like Android's today_workouts_14_days. The old
+                // "\(count) total" counted every workout ever recorded while showing at most six.
+                SectionHeader("Latest Workouts", overline: "Activity",
+                              trailing: String(localized: "14 days"))
+                LazyVGrid(columns: grid, alignment: .leading, spacing: NoopMetrics.gap) {
+                    ForEach(Array(recent.prefix(6).enumerated()), id: \.offset) { _, w in
+                        Button {
+                            workoutDetail = WorkoutDetailTarget(row: w)
+                        } label: {
+                            StatTile(
+                                label: "\(WorkoutSource.displaySport(w.sport))",
+                                value: workoutDuration(w),
+                                caption: workoutCaption(w),
+                                accent: StrandPalette.effortTint(fraction: (w.strain ?? 0) / StrainScorer.maxStrain),
+                                delta: w.energyKcal.map { "\(Int($0.rounded())) kcal" },
+                                deltaColor: StrandPalette.metricAmber
+                            )
+                        }
+                        // The Workouts list's own rows use this, not .plain: it is the iOS twin of
+                        // Android's liquidPress, so the tile settles inward on press on both platforms.
+                        .buttonStyle(LiquidPressStyle())
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: (d) DATA SOURCES, one full-width footer card.
+
+    @ViewBuilder
+    private var sourcesSection: some View {
+        VStack(alignment: .leading, spacing: NoopMetrics.gap) {
+            SectionHeader("Data Sources", overline: "Provenance")
+            // S5: collapsed to a single "Synced from: …" summary line by default; tapping expands the full
+            // per-source rows + strap battery/sync inline. Nothing is removed, the detail is one tap away.
+            if sourcesExpanded {
+                NoopCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        // A header row to collapse it back, so the expanded card has an obvious "less" cue.
+                        Button {
+                            withAnimation(StrandMotion.interactive) { sourcesExpanded = false }
+                        } label: {
+                            HStack {
+                                Text("Synced from").strandOverline()
+                                Spacer()
+                                Image(systemName: "chevron.up")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(StrandPalette.textTertiary)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Hide data source detail")
+                        Divider().overlay(StrandPalette.hairline)
+                        sourceRow(
+                            badge: Self.whoopBrandName,
+                            tint: StrandPalette.accent,
+                            present: !repo.days.isEmpty,
+                            detail: localizedCountPair(localizedDayCount(repo.days.count),
+                                                       localizedSleepCount(repo.sleeps.count))
+                        )
+                        Divider().overlay(StrandPalette.hairline)
+                        sourceRow(
+                            badge: "Apple Health",
+                            tint: StrandPalette.metricCyan,
+                            present: !appleDays.isEmpty,
+                            detail: localizedCountPair(localizedDayCount(appleDays.count),
+                                                       localizedWorkoutCount(workouts.filter { WorkoutSource.isAppleHealth($0.source) }.count))
+                        )
+                        if xiaomiDays > 0 {
+                            Divider().overlay(StrandPalette.hairline)
+                            sourceRow(
+                                badge: "Mi Band",
+                                tint: StrandPalette.metricAmber,
+                                present: true,
+                                detail: localizedCountPair(localizedDayCount(xiaomiDays),
+                                                           localizedSleepCount(xiaomiSleeps))
+                            )
+                        }
+                        strapBatteryRow
+                        Divider().overlay(StrandPalette.hairline)
+                        strapSyncRow
+                    }
+                }
+            } else {
+                sourcesSummaryRow
+            }
+        }
+    }
+
+    private func localizedDayCount(_ count: Int) -> String {
+        String(localized: "\(count) days")
+    }
+
+    private func localizedSleepCount(_ count: Int) -> String {
+        String(localized: "\(count) sleeps")
+    }
+
+    private func localizedWorkoutCount(_ count: Int) -> String {
+        String(localized: "\(count) workouts")
+    }
+
+    private func localizedCountPair(_ first: String, _ second: String) -> String {
+        String(localized: "\(first) · \(second)")
+    }
+
+    /// S5: the collapsed Data Sources footer: a single "Synced from: WHOOP, Apple Watch >" line that taps
+    /// to expand the full per-source rows. Lists only the sources that actually have data (so a strap-only
+    /// user doesn't read "Apple Health"), and falls back to an honest "No sources yet" when nothing's banked.
+    private var sourcesSummaryRow: some View {
+        Button {
+            withAnimation(StrandMotion.interactive) { sourcesExpanded = true }
+        } label: {
+            NoopCard {
+                HStack(spacing: 8) {
+                    Text(Self.syncedFromSummary(
+                        hasWhoop: !repo.days.isEmpty,
+                        hasApple: !appleDays.isEmpty,
+                        hasXiaomi: xiaomiDays > 0))
+                        .font(StrandFont.subhead)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(StrandPalette.textTertiary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Data sources")
+        .accessibilityHint("Show what NOOP is synced from")
+    }
+
+    /// PURE: the "Synced from: …" summary string for the collapsed footer (S5). Names the sources with
+    /// data using the audience-facing words ("WHOOP", "Apple Watch" for Apple Health, "Mi Band"); "No
+    /// sources yet" when nothing is banked. Unit-testable so the collapsed copy can't drift. The expanded
+    /// card still uses the existing per-source rows, so the Apple-Health provenance footer is unchanged.
+    static func syncedFromSummary(hasWhoop: Bool, hasApple: Bool, hasXiaomi: Bool) -> String {
+        var names: [String] = []
+        if hasWhoop { names.append("WHOOP") }
+        if hasApple { names.append("Apple Watch") }
+        if hasXiaomi { names.append("Mi Band") }
+        guard !names.isEmpty else { return String(localized: "No sources yet") }
+        return String(localized: "Synced from: \(names.joined(separator: ", "))")
+    }
+
+    @ViewBuilder
+    private func sourceRow(badge: String, tint: Color, present: Bool, detail: String) -> some View {
+        HStack(spacing: 10) {
+            SourceBadge("\(badge)", tint: present ? tint : StrandPalette.textTertiary)
+            Spacer()
+            Text(present ? detail : String(localized: "Not connected"))
+                .font(StrandFont.captionNumber)
+                .foregroundStyle(present ? StrandPalette.textSecondary : StrandPalette.textTertiary)
+        }
+    }
+
+    /// Honest strap-sync outcome, the live-observing subview (StrapSyncRow) renders it. Kept as a
+    /// property so `sourcesSection`'s call site is unchanged; the subview owns the `LiveState` observation
+    /// so a 1 Hz HR tick refreshes only this row, not the whole dashboard (scroll-stutter fix).
+    private var strapSyncRow: some View { StrapSyncRow() }
+
+    /// Strap battery on the dashboard (#159), the live-observing subview (StrapBatteryRow) renders it,
+    /// including its own leading divider when shown. Property wrapper keeps the call site unchanged.
+    private var strapBatteryRow: some View { StrapBatteryRow() }
+
+    // MARK: - Scoring-guide info affordance
+
+    /// A small ⓘ that opens the scoring guide at the given score's section. Sized + tinted as
+    /// unobtrusive chrome so it sits in a tile/card corner without competing with the value.
+    private func scoreInfoButton(_ section: ScoreSection) -> some View {
+        Button {
+            guideSection = section
+        } label: {
+            Image(systemName: "info.circle")
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(StrandPalette.textTertiary)
+                .padding(8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("How \(section.displayName) is calculated")
+        .help("How this score is calculated")
+    }
+
+    /// H6, the small ⚙︎ on an ESTIMATED Steps tile that opens the steps-calibration sheet. A WHOOP 4.0
+    /// strap doesn't transmit steps, so NOOP estimates them from motion calibrated to the phone's count;
+    /// this puts the "tune that estimate" entry right where the user reads the "est." caption.
+    private var stepsCalibrationButton: some View {
+        Button {
+            showStepsCalibration = true
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 12, weight: .regular))
+                .foregroundStyle(StrandPalette.textTertiary)
+                .padding(8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Calibrate steps estimate")
+        .help("Calibrate the steps estimate")
+    }
+
+    /// #316 / @63, the small still/walk/run glyph on a REAL (measured) Steps tile. Maps the decoded
+    /// activity-class enum (0=still, 1=walk, 2=run) to an SF Symbol, tinted with the tile's own metric
+    /// colour so it reads as part of the tile rather than an alert. Mirrors the Android DirectionsWalk/Run
+    /// + AccessibilityNew icon set + semantics exactly (cross-platform parity). Subtle and optional-feeling:
+    /// a day with no known class shows nothing (the caller only invokes this for a non-nil 0/1/2).
+    private func stepActivityIcon(_ activityClass: Int) -> some View {
+        let symbol: String
+        let label: String
+        switch activityClass {
+        case 1:  symbol = "figure.walk"; label = String(localized: "Walking")
+        case 2:  symbol = "figure.run";  label = String(localized: "Running")
+        default: symbol = "figure.stand"; label = String(localized: "Still")   // 0 = still
+        }
+        return Image(systemName: symbol)
+            .font(.system(size: 12, weight: .regular))
+            .foregroundStyle(StrandPalette.metricCyan)
+            .accessibilityLabel(label)
+            .help(label)
+    }
+
+    /// #589, true when the WHOOP-4.0 steps-ESTIMATE pipeline applies to this user. Gates the "needs
+    /// calibration" affordance so a user whose strap reports real steps (5/MG) or who has no strap at all
+    /// never sees a steps-calibration prompt on a blank tile.
+    ///
+    /// #1491: a fresh 4.0 owner has no calibration state yet, so the strap family itself must activate the
+    /// pipeline on a day with data. A fitted or manual coefficient remains a second path because calibration
+    /// is profile-global: someone who moved from a 4.0 to a 5.0 can keep using their working estimate.
+    ///
+    /// #1523: a partial sample-day count is not equivalent to a working calibration. WHOOP 5.0 records feed
+    /// the same motion-volume fitter, so a 5.0 can accumulate sample days before any coefficient exists.
+    /// Letting that counter activate the gate showed the 4.0-only calibration prompt on a strap that reports
+    /// steps natively. Only an actual coefficient is evidence that the profile should keep the estimate path.
+    ///
+    /// Read off the persisted selection rather than through `BLEManager.isWhoop4`: `TodayView` holds no
+    /// `AppModel`, and `BLEManager` writes this same key whenever the model changes
+    /// (`BLEManager.persistSelectedModel`), so the stored value is the same answer without the dependency.
+    ///
+    /// The family term requires the key to have actually been SET. It is written by
+    /// `BLEManager.persistSelectedModel` the moment a strap is identified, so every real 4.0 owner has one
+    /// and #1491's intent is untouched — what it excludes is the user who has never paired anything, whose
+    /// unset key used to read as a 4.0 through the default and earn them a prompt to calibrate a strap
+    /// nobody has seen. Android's twin has always required the key (`?: return null` in
+    /// `stepsCalibrationPrompt`); this is the Apple side matching it — the two halves of #1512 disagreed
+    /// about the unset case from the day it landed.
+    ///
+    /// [hasDayData] stays as the second guard: it is what keeps the prompt off a date with nothing scored
+    /// on it, which is a different question from whether a strap is known.
+    private func stepsPipelineActive(hasDayData: Bool) -> Bool {
+        Self.stepsPipelineActive(
+            selectedModelRaw: selectedWhoopModelRaw,
+            hasDayData: hasDayData,
+            calibrationCoefficient: profile.stepsCalibrationCoefficient,
+            manualCoefficient: profile.stepsManualCoefficient,
+            calibrationSampleDays: profile.stepsCalibrationSampleDays)
+    }
+
+    /// Pure gate used by the Steps tile and its state-matrix tests. `calibrationSampleDays` is accepted so
+    /// the regression is explicit: partial fitter progress alone must never activate a strap-family feature.
+    static func stepsPipelineActive(selectedModelRaw: String,
+                                    hasDayData: Bool,
+                                    calibrationCoefficient: Double,
+                                    manualCoefficient: Double,
+                                    calibrationSampleDays: Int) -> Bool {
+        // Optional-chained deliberately: an unset (or unparseable) key is NOT a 4.0. The key only ever
+        // holds a `WhoopModel` rawValue, so nil here means "no strap has been identified", not "4.0".
+        let family = WhoopModel(rawValue: selectedModelRaw)?.deviceFamily
+        // #1523 follow-up: a POSITIVELY identified 5/MG never sees this, whatever calibration state the
+        // profile carries from an earlier strap. #1579 stopped a partial sample-day count activating the
+        // affordance but left the coefficient paths able to, and those are profile-global — so a user who
+        // calibrated a 4.0 and then moved to a 5.0 still got the 4.0 prompt on any day the 5.0 logged no
+        // steps and no estimate existed. That is the same complaint #1523 opened, on a narrower trigger.
+        //
+        // The justification for the coefficient paths was preserving estimate behaviour across that
+        // migration, but this gate does not control the estimate: `estSteps` comes from `stepsEstByDay`
+        // and is computed independently. All this gate decides is whether a BLANK tile offers to
+        // calibrate — and a strap that reports steps natively has nothing to calibrate.
+        //
+        // Android has been immune by construction all along: `stepsCalibrationPrompt` returns early on
+        // `model != WhoopModel.WHOOP4.name` before reading any calibration state — and this is written the
+        // same way round, "positively identified and NOT a 4.0", rather than "is a 5". Those are the same
+        // set today because `WhoopModel` has exactly two cases, but they stop being the same the moment a
+        // third is added, and the version that would then be wrong is the one naming a specific family.
+        if let family, family != .whoop4 { return false }
+        // The coefficient paths stay for everything else, and are NOT redundant with the family check: a
+        // legacy 4.0 owner whose `selectedWhoopModel` was never written still has a coefficient, and
+        // dropping these would silently take the gear away from them.
+        return (family == .whoop4 && hasDayData)
+            || calibrationCoefficient > 0
+            || manualCoefficient > 0
+    }
+
+    /// #589, the honest one-liner for a blank, not-yet-calibrated Steps tile: how many more days the
+    /// phone also has to count steps before an estimate appears. Built from the SAME engine descriptor
+    /// Settings uses (`StepsEstimateEngine.CalibrationStatus`) so the wording matches across surfaces.
+    /// nil once a coefficient exists, because the headline's countdown is `max(0, need - have)` and a
+    /// calibrated user is already past `need` — so this said "Need 0 more days where your phone also
+    /// counted steps" on any day the estimate came out blank. That is a quiet day below the engine's
+    /// motion floor, not a missing input: the fit exists, that day simply did not move enough to earn a
+    /// number, and there is nothing for the user to go and do. `StatTile.caption` is optional, so nil
+    /// renders NO caption rather than falling back to "today" — which would be its own small lie on a past
+    /// day being browsed.
+    ///
+    /// #1816: when the strap has banked NO motion, the phone-step-days countdown is the wrong message.
+    /// A step estimate is `motion * coefficient`, so with the motion half missing neither the estimate
+    /// nor the fit moves however many days the phone counts — and the countdown that names only the
+    /// phone half sent a field reporter to enter Apple Health steps by hand expecting calibration to
+    /// start, which it cannot. The `stepsHasBankedMotion` flag is persisted by `IntelligenceEngine` on
+    /// every analytics pass, so it tracks a fresh strap's first sync without a per-render query. When
+    /// it is false, the caption says "No motion synced yet" instead — the same wording the calibration
+    /// sheet's no-motion banner uses, so the two surfaces agree. Twin of the Kotlin
+    /// `stepsCalibrationPrompt` guard (#1514).
+    private var stepsCalibrationCaption: String? {
+        Self.stepsCalibrationCaption(coefficient: profile.stepsCalibrationCoefficient,
+                                     manualCoefficient: profile.stepsManualCoefficient,
+                                     hasBankedMotion: profile.stepsHasBankedMotion,
+                                     sampleDays: profile.stepsCalibrationSampleDays)
+    }
+
+    /// #1816: the pure decision behind `stepsCalibrationCaption`, extracted so it can be unit-tested
+    /// without a live view. Returns nil once a coefficient exists (a blank day is just a quiet one,
+    /// not a missing input). Returns "No motion synced yet" when the strap has banked no motion —
+    /// the motion half is the blocker, not the phone half, and the countdown that names only the
+    /// phone half is a lie. Otherwise returns the engine's `needsMoreDays` headline. Twin of the
+    /// Kotlin `stepsCalibrationPrompt` guard.
+    static func stepsCalibrationCaption(coefficient: Double, manualCoefficient: Double,
+                                        hasBankedMotion: Bool, sampleDays: Int) -> String? {
+        guard coefficient <= 0, manualCoefficient <= 0 else { return nil }
+        if !hasBankedMotion { return String(localized: "No motion synced yet") }
+        let status = StepsEstimateEngine.CalibrationStatus.needsMoreDays(
+            have: sampleDays,
+            need: StepsEstimateEngine.minCalibrationDays)
+        return status.headline
+    }
+
+    /// #760/#792: the caption under an ESTIMATED Steps tile: "est. · <status detail>", where the detail is
+    /// the engine's own STATUS line (manual k, or k=… from N days + confidence tier) built from the SAME
+    /// persisted calibration the estimate used. So a WHOOP 4.0 user can see WHY the number reads as it does
+    /// (and why it may look frozen at low confidence) right where they notice the "est." flag, matching
+    /// Android. Falls back to a bare "est." if no coefficient is recorded yet.
+    private var stepsEstimateCaption: String {
+        let status: StepsEstimateEngine.CalibrationStatus = profile.stepsCalibrationManual
+            ? .manual(coefficient: profile.stepsCalibrationCoefficient,
+                      sampleDays: profile.stepsCalibrationSampleDays)
+            : .calibrated(coefficient: profile.stepsCalibrationCoefficient,
+                          sampleDays: profile.stepsCalibrationSampleDays,
+                          confidence: profile.stepsCalibrationConfidence)
+        guard profile.stepsCalibrationCoefficient > 0 else { return String(localized: "est.") }
+        return String(localized: "est. · \(status.detail)")
+    }
+
+    // MARK: - Loading
+
+    /// #755: the dashboard load is split into a DAY-SCOPED set (the selected day's HR window, Rest score,
+    /// sleep band, live Effort, provenance, axis, everything that must re-resolve when the user chevrons
+    /// to another day) and a HISTORY-WIDE set (the 10 sparklines, workouts, the cross-source bundles, the
+    /// "your cards" series, all independent of which day is selected). The day-scoped reads are a handful
+    /// of queries and ALWAYS run, so a day-switch or a tab-return repaints the screen immediately. The
+    /// history-wide reads are the bulk (~40 reads) and are DEFERRED while a multi-chunk backfill is actively
+    /// writing to the single-connection store (`live.backfilling`), because running them then both stutters
+    /// the screen and contends with the bulk writes. They are never permanently skipped: the coalesced
+    /// trailing refresh after the backfill quiesces (AppModel's debounced `lastSyncedAt` sink) bumps
+    /// `refreshSeq`, which re-fires this task with `live.backfilling` false, and the deferred set runs then.
+    /// Values + provenance are byte-identical to the old single-pass `loadAll` whenever each part runs.
+    private func loadAll() async {
+        // Always refresh the selected day (cheap, and it's what a day-switch / return-to-tab needs). Since
+        // #860 retired the launch auto-land, this pass no longer changes `selectedDayOffset`, so there's no
+        // re-fire to bail for: the history-wide set + the new-day announce run straight through below.
+        await loadDayScoped()
+        // #today-hosted-cards: refresh the shared SleepModel for the hosted sleep cards. Runs on EVERY load
+        // (before the cache-restore short-circuit below), so the card survives a tab-away/return; the gate
+        // inside makes it a no-op unless a sleep card is actually hosted.
+        await loadHostedSleepModel()
+        await loadHostedStress()
+        // #849: a bare Today RE-MOUNT (tab-away + return, or an Apple-Health import that recreates the view)
+        // re-fires this task with TodayView's `@State` reset, so the heavy history-wide pass re-ran in full
+        // every time even when NOTHING in the data had changed: hundreds of redundant reads (incl. the
+        // per-day raw-HR queries) that lag the screen on return. Guard on `refreshSeq`, which only advances
+        // when a refresh() actually published new data: if we already loaded the history-wide set for the
+        // CURRENT seq, the data on screen is correct and we skip the reload. The marker lives on the
+        // long-lived `repo` (not @State), so it survives the re-mount that resets `loadedHistoryWideOnce`.
+        // The day-scoped reads above ALWAYS run, so a day-switch / return still repaints instantly.
+        let currentSeq = repo.refreshSeq
+        // #849 no-op guard: have we ALREADY run the history-wide pass for this exact data state? If so the
+        // dashboard data is unchanged, so a bare re-mount must NOT re-run the ~40 reads + per-workout strap-HR
+        // pass. A TabView/module switch (and the post-import re-mount) tears down TodayView's `@State`, so we
+        // RESTORE the history-wide outputs from the cache on `repo` (a handful of in-memory assignments)
+        // rather than re-querying, otherwise the dashboard would flash empty. This wins over the
+        // first-load-this-mount path below, which would otherwise treat the re-mount as a cold launch and
+        // reload identical data. If the cache is somehow absent (defensive), fall through and reload.
+        if repo.todayHistoryWideLoadedSeq == currentSeq, let cached = repo.todayHistoryWideCache {
+            restoreHistoryWide(cached)
+            // #989: hydration is excluded from the snapshot (a drink logged since would be stale), so a
+            // restore re-reads it live, one cheap row.
+            await reloadHydration()
+            await reloadRRUnitPolicy()
+            loadedHistoryWideOnce = true
+            announceNewDaysIfNeeded()
+            return
+        }
+        // Defer the heavy history-wide reads ONLY on a re-load while a backfill is actively writing, so they
+        // don't contend with the offload's bulk writes on the single-connection store. But ALWAYS run them on
+        // the FIRST load (even mid-offload): otherwise a cold launch during a sync would show a blank
+        // dashboard (no sparklines / workouts / your-cards) until the offload ends (#755). Loading on the
+        // first pass also makes the mount-during-sync flag race harmless: with no data yet we load regardless
+        // of the flag. The deferred set is guaranteed to run later via the coalesced refresh (see .task note).
+        if !backfillActivelyWriting || !loadedHistoryWideOnce {
+            await loadHistoryWide()
+            loadedHistoryWideOnce = true
+            // Record the seq we just loaded so a later re-mount with unchanged data short-circuits above.
+            repo.todayHistoryWideLoadedSeq = currentSeq
+        }
+        announceNewDaysIfNeeded()
+    }
+
+    /// #today-hosted-cards: build the shared SleepModel backing the hosted sleep cards, ONLY when a
+    /// sleep-origin card is actually hosted (else Today pays no extra cost). Loads the inputs the SAME way
+    /// SleepView does (`allSleepSessions` / `habitualMidsleepSec` / `sessionMotions`) and hands them to the
+    /// SAME pure `SleepModel.build`, so a hosted card's numbers match the Sleep tab. Twin of the
+    /// LiquidTodayView hostedSleepModel build.
+    /// #2040: today's scored stress for the hosted curve card, ONLY when that card is hosted.
+    ///
+    /// The same "hosting none pays nothing" rule the sleep model above follows. `StressDayCurve` does
+    /// the gating: it reads nothing until a cheap heart-rate fingerprint says today's heart rate moved,
+    /// and it memoises. The foreground lens is part of that memo's identity: Today shares the default
+    /// computation with the widget when the toggle is off, and recomputes with the selected personal
+    /// lens when it is on so this card and Stress detail cannot disagree.
+    private func loadHostedStress() async {
+        guard HostedCardPrefs.decodeEnabled(hostedCardsRaw).contains(.stressToday) else {
+            hostedStressHours = []
+            hostedStressActivityMaskedHours = 0
+            return
+        }
+        // `timeline`, not `hours`: the half-step display series, so the curve tracks the day rather
+        // than stepping through it, matching the widget and the Android card.
+        let result = await StressDayCurve.today(
+            repo: repo,
+            personalBaseline: PuffinExperiment.stressPersonalBaselineEnabled
+        )?.result
+        hostedStressHours = result?.timeline ?? []
+        hostedStressActivityMaskedHours = result?.activityMaskedHours ?? 0
+    }
+
+    private func loadHostedSleepModel() async {
+        let sleepOrigin = String(localized: "Sleep")
+        guard HostedCardPrefs.decodeEnabled(hostedCardsRaw).contains(where: { $0.origin == sleepOrigin }) else {
+            hostedSleepModel = nil
+            return
+        }
+        let hostedSessions = await repo.allSleepSessions()
+        let hostedHabitual = await repo.habitualMidsleepSec()
+        let hostedMotion = await repo.sessionMotions(sessions: hostedSessions)
+        hostedSleepModel = SleepModel.build(SleepModelInputs(
+            days: repo.days,
+            sleeps: repo.sleeps,
+            allSessions: hostedSessions,
+            importedSleep: repo.importedSleep,
+            habitualMidsleepSec: hostedHabitual,
+            motionByStart: hostedMotion))
+    }
+
+    /// True while the strap is mid history-offload, the SAME signal the "Syncing strap history…" note
+    /// reads (`LiveState.backfilling`, set across BLEManager.startBackfilling/exitBackfilling). Used to
+    /// defer the bulk history-wide reads so they don't contend with the offload's bulk writes (#755).
+    private var backfillActivelyWriting: Bool { liveBackfillingFlag }
+
+    /// 14-day sparklines + the cross-source bundles + the "your cards" series + workouts, everything that
+    /// does NOT depend on `selectedDayOffset`. The bulk of the dashboard's reads; deferred during an active
+    /// backfill (see `loadAll`). Same reads, same derivations, same assignment order as before.
+    private func loadHistoryWide() async {
+        // 14-day sparklines, Whoop + Apple Health. These reads are mutually independent (distinct
+        // metric keys/sources), so kick them all off concurrently with `async let` and await the
+        // results below. Each hits the @MainActor Repository, fires its `await store.*` on the
+        // WhoopStore actor and suspends, releasing the main actor so the next read can start,         // instead of fully round-tripping one at a time. The assignments below stay on the main
+        // actor and the final values are byte-identical to the sequential version.
+        async let recoverySpark      = sparkValues("recovery", source: "my-whoop", window: 14)
+        async let strainSpark        = sparkValues("strain", source: "my-whoop", window: 14)
+        async let sleepTotalSpark    = sparkValues("sleep_total_min", source: "my-whoop", window: 14)
+        async let hrvSpark           = sparkValues("hrv", source: "my-whoop", window: 14)
+        async let rhrSpark           = sparkValues("rhr", source: "my-whoop", window: 14)
+        async let spo2Spark          = sparkValues("spo2", source: "my-whoop", window: 14)
+        // #103/queue-11a: SpO₂ candidate nightly mean — WHOOP `spo2_candidate_82`, or an Oura owner's
+        // ceiling@100 `0x6F` mean (device-conditional, see IntelligenceEngine). Read via `exploreSeries`
+        // so the computed "-noop" metricSeries backs the trend; "my-whoop" here is the generic "active
+        // strap" sentinel `exploreSeries` resolves through `computedReadIds`, not a WHOOP-only filter, so
+        // this already picks up an Oura ring's own computed id with no further change. Empty when the
+        // toggle is OFF (the engine writes nothing) or the owner has no in-band reading. Used as a
+        // fallback for the Blood Oxygen tile when `spo2Pct` is nil, labelled "strap estimate (unverified)".
+        async let spo2CandidateSpark = sparkValuesExplore("spo2_candidate", source: "my-whoop", window: 14)
+        // Added 2026-08-24 (queue 11c follow-up) for the new Skin Temp Key Metrics tile. `exploreSeries`
+        // so a BLE-only strap's computed `DailyMetric.skinTempDevC` column backs the trend, same as
+        // `resp_rate` above — the engine writes the column, not a metricSeries point.
+        async let skinTempSpark      = sparkValuesExplore("skin_temp", source: "my-whoop", window: 14)
+        // `resp_rate` via `exploreSeries` so a BLE-only WHOOP 5 user's on-device computed
+        // `DailyMetric.respRateBpm` backs the trend (the engine writes the column, not a metricSeries
+        // point). The old `series(… source: "apple-health")` read only Apple Health's metricSeries,
+        // which is empty without a Health import — parity bug vs Android's `DailyMetric.respRateBpm`
+        // trend. "my-whoop" covers imported WHOOP CSV (Layer 1) + computed DailyMetric (Layer 3).
+        async let respRateSpark      = sparkValuesExplore("resp_rate", source: "my-whoop", window: 14)
+        async let stepsAppleSpark    = sparkValues("steps", source: "apple-health", window: 14)
+        async let weightSpark        = sparkValues("weight", source: "apple-health", window: 90)
+        async let activeKcalSpark    = sparkValues("active_kcal", source: "apple-health", window: 14)
+
+        sparks["recovery"]        = await recoverySpark
+        sparks["strain"]          = await strainSpark
+        sparks["sleep_total_min"] = await sleepTotalSpark
+        sparks["hrv"]             = await hrvSpark
+        sparks["rhr"]             = await rhrSpark
+        sparks["spo2"]            = await spo2Spark
+        sparks["spo2_candidate"]  = await spo2CandidateSpark
+        sparks["skin_temp"]       = await skinTempSpark
+        sparks["resp_rate"]   = await respRateSpark
+        sparks["steps"]       = await stepsAppleSpark
+        // Steps prefer the strap's own @57 daily total (no metricSeries, it lives on the daily row),
+        // so a strap-only WHOOP 5/MG user gets a steps trend without Apple Health. Falls back to the
+        // Apple Health series above when the strap supplied no steps (#276). This synchronous overwrite
+        // must run AFTER sparks["steps"] is assigned from the Apple-Health read above (unchanged order).
+        let strapSteps = repo.days.suffix(14).compactMap { $0.steps.map(Double.init) }
+        if !strapSteps.isEmpty { sparks["steps"] = strapSteps }
+        sparks["weight"]      = await weightSpark
+        sparks["active_kcal"] = await activeKcalSpark
+
+        // Steps ESTIMATE per day (WHOOP 4.0 motion → calibrated steps), the Mi-Band series, workout +
+        // Apple-daily rows, and the three "your cards" series, all history-wide (none depends on the
+        // selected day) and mutually independent (distinct keys/sources). Fire them concurrently with
+        // `async let`, then await each where its result is first used, same data, same derivations, same
+        // assignment order as before. (The Rest score + provenance resolves moved to loadDayScoped, #755.)
+        async let stepsEstSeriesA    = repo.exploreSeries(key: "steps_est", source: "my-whoop")
+        async let workoutsA          = repo.workoutRows()
+        async let appleDaysA         = repo.appleDailyRows()
+        async let xStepsA            = repo.series(key: "steps", source: "xiaomi-band")
+        async let xSleepA            = repo.series(key: "sleep_total_min", source: "xiaomi-band")
+        // #753: the pinned Stress card must read its number the SAME way StressView (the detail page) does,
+        // not off the merged stress series' last row. StressView builds `StressModel(days: repo.days,
+        // stored:)` and shows `model.score`, which PREFERS today's stored stress row but otherwise DERIVES
+        // today's score from the live `repo.days` RHR/HRV baseline. The old pinned read
+        // (`exploreSeries("stress").last`) returned the latest *banked* day instead, so when today had no
+        // stored stress row yet the pinned card sat on yesterday's number (e.g. "2") while the detail page
+        // moved to today's freshly-derived value. They diverged because they computed from different sources
+        // AND the pinned card never re-derived. Reading the SAME `repo.series` the detail uses, and building
+        // the SAME StressModel below, ties the pinned card to today's score; both then refresh on the shared
+        // `repo.refreshSeq` task key (loadAll's TodayLoadKey) and stay in sync.
+        async let stressStoredA      = repo.series(key: "stress", source: "my-whoop")
+        async let fitnessAgeSeriesA  = repo.exploreSeries(key: "fitness_age", source: "my-whoop")
+        async let vo2maxSeriesA      = repo.exploreSeries(key: "vo2max_est", source: "my-whoop")
+        async let vitalitySeriesA    = repo.exploreSeries(key: "vitality", source: "my-whoop")
+
+        // Steps ESTIMATE per day (WHOOP 4.0 motion → calibrated steps). exploreSeries reads the computed
+        // "-noop" metricSeries the IntelligenceEngine writes, exactly like the Explore "steps_est" metric.
+        // Only consulted when a day has no REAL step count (see the .steps tile), so it never overrides a
+        // measured value, it just fills the gap a 4.0 user would otherwise see as ", ".
+        let stepsEstSeries = await stepsEstSeriesA
+        stepsEstByDay = Dictionary(stepsEstSeries.map { ($0.day, Int($0.value.rounded())) },
+                                   uniquingKeysWith: { _, last in last })
+
+        workouts = await workoutsA
+        appleDays = await appleDaysA
+        // Mi Band (Mi Fitness import), distinct days across its representative metric keys.
+        let xSteps = await xStepsA
+        let xSleep = await xSleepA
+        xiaomiDays = Set(xSteps.map(\.day) + xSleep.map(\.day)).count
+        // Your cards (#582 / Design Reset): Stress / Fitness age / Vitality for the pinned home cards.
+        // #753: Stress mirrors StressView. `StressModel(days:stored:).score` is TODAY's score (stored row
+        // preferred, else derived off the live RHR/HRV baseline), so the pinned card never lags the detail
+        // page on a day with no banked stress row. nil (no usable signal) keeps the honest "Calibrating"
+        // placeholder, matching StressView's empty state. Fitness age / Vitality keep their merged reads.
+        stressToday = StressModel(days: repo.days, stored: await stressStoredA)?.score
+        fitnessAgeToday = (await fitnessAgeSeriesA).last?.value
+        vo2maxToday = (await vo2maxSeriesA).last?.value   // #1391: latest banked VO₂max estimate
+        vitalityToday = (await vitalitySeriesA).last?.value
+        // Hydration card (opt-in): today's stored total + the sex/Effort goal. Only loaded when the
+        // feature is on, so a disabled feature does zero work and the card stays hidden.
+        await reloadHydration()
+        await reloadRRUnitPolicy()
+        if let store = await repo.storeHandle() {
+            let farFuture = Int(Date.distantFuture.timeIntervalSince1970)
+            xiaomiSleeps = ((try? await store.sleepSessions(deviceId: "xiaomi-band", from: 0, to: farFuture, limit: 4000))?.count) ?? 0
+        }
+        // #849: snapshot everything just computed onto the long-lived `repo`, keyed by the seq we loaded for,
+        // so a later re-mount with unchanged data restores it in-memory instead of re-running this pass.
+        // Note the Rest-tile spark (`sparks["sleep_performance"]`) is written by loadDayScoped, which always
+        // runs after a restore, so it is intentionally NOT part of this history-wide snapshot.
+        // Exclude the day-scoped Rest-tile spark from the snapshot: loadDayScoped owns it and rewrites it for
+        // the selected day on every pass, so caching it here (then merging it back on a same-seq day-switch)
+        // would clobber the new day's value with a stale one. Every other spark key is history-wide.
+        var historyWideSparks = sparks
+        historyWideSparks["sleep_performance"] = nil
+        repo.todayHistoryWideCache = TodayHistoryWideCache(
+            sparks: historyWideSparks,
+            stepsEstByDay: stepsEstByDay,
+            workouts: workouts,
+            appleDays: appleDays,
+            xiaomiDays: xiaomiDays,
+            xiaomiSleeps: xiaomiSleeps,
+            stressToday: stressToday,
+            fitnessAgeToday: fitnessAgeToday,
+            vo2maxToday: vo2maxToday,
+            vitalityToday: vitalityToday
+        )
+    }
+
+    /// #849: restore the history-wide outputs from a same-seq cache on a re-mount, so the dashboard repaints
+    /// from memory without re-running the heavy reload (which is the lag returning to Today after an import).
+    /// `sparks` is MERGED, not replaced: loadDayScoped writes `sparks["sleep_performance"]` (the Rest-tile
+    /// spark) and runs before this in the same pass, so overwriting the whole dict would drop that day-scoped
+    /// entry. Every other history-wide spark key is restored.
+    private func restoreHistoryWide(_ c: TodayHistoryWideCache) {
+        sparks.merge(c.sparks) { _, cached in cached }
+        stepsEstByDay = c.stepsEstByDay
+        workouts = c.workouts
+        appleDays = c.appleDays
+        xiaomiDays = c.xiaomiDays
+        xiaomiSleeps = c.xiaomiSleeps
+        stressToday = c.stressToday
+        fitnessAgeToday = c.fitnessAgeToday
+        vo2maxToday = c.vo2maxToday
+        vitalityToday = c.vitalityToday
+        // Hydration is deliberately NOT part of the snapshot (#989): logging a drink never bumps
+        // refreshSeq, so a restored total could be stale. It is re-read live instead (see loadAll).
+    }
+
+    /// #1505: the device-level R-R policy facts behind the "cannot be scored" note. Three cheap reads
+    /// (a registry row, two indexed MINs), run on the same passes as hydration and for the same reason:
+    /// they are deliberately outside the history-wide snapshot, so a restore re-reads them live.
+    /// A read that throws leaves the flags off, which hides the note rather than showing a guessed one.
+    private func reloadRRUnitPolicy() async {
+        guard let store = await repo.storeHandle() else {
+            whoop5StrictRR = false
+            firstRecordedRRDay = nil
+            firstScorableRRDay = nil
+            return
+        }
+        // The ACTIVE strap, which is the id every other read on this screen threads. A re-pair leaves
+        // history under the canonical alias, and the store's own policy resolves that; asking about the
+        // alias here would answer for whichever strap it inherited from.
+        let owner = repo.deviceId
+        func dayKey(_ ts: Int?) -> String? {
+            ts.map { Repository.localDayKey(Date(timeIntervalSince1970: TimeInterval($0))) }
+        }
+        whoop5StrictRR = (try? await store.isWhoop5RRSource(deviceId: owner)) ?? false
+        firstRecordedRRDay = dayKey((try? await store.firstRecordedRRTimestamp(deviceId: owner)) ?? nil)
+        firstScorableRRDay = dayKey((try? await store.firstScorableWhoop5RRTimestamp(deviceId: owner)) ?? nil)
+    }
+
+    /// #989: today's hydration total + goal, re-read wherever staleness could show: the history-wide load,
+    /// the same-seq cache restore, a hydration mutation (`repo.hydrationSeq`), and the feature toggle.
+    /// Two metricSeries rows (hand-logged + imported, #949) and a UserDefaults read — still cheap
+    /// enough to run on every pass.
+    private func reloadHydration() async {
+        if hydrationEnabled {
+            hydrationTotalML = await repo.hydrationTotal(day: Repository.localDayKey(Date()))
+            hydrationGoalML = repo.hydrationGoalML(profileSex: profile.sex)
+        } else {
+            hydrationTotalML = nil
+            hydrationGoalML = nil
+        }
+    }
+
+    /// #932: restore the day-scoped outputs from a same-(seq, day) cache on a re-mount, so the selected day
+    /// repaints from memory without re-running the heavy HR reads. The Rest-tile spark is restored here
+    /// (this pass owns `sparks["sleep_performance"]`, see loadDayScoped) BEFORE any history-wide restore
+    /// merges the other keys around it, same ordering as a genuine load. The zoom is NOT cached (it is the
+    /// user's transient gesture state): it is re-clamped against the restored axis exactly like a genuine
+    /// load, which on the fresh-mount hit path is the nil → nil no-op (a re-mount resets `@State`).
+    private func restoreDayScoped(_ c: TodayDayScopedCache) {
+        sparks["sleep_performance"] = c.restSpark
+        restScore = c.restScore
+        provenanceByMetric = c.provenanceByMetric
+        providerByMetric = c.providerByMetric
+        hrPoints = c.hrPoints
+        stepActivityClassToday = c.stepActivityClassToday
+        liveTodayStrain = c.liveTodayStrain
+        hrZoomDomain = Self.reclampHrZoom(hrZoomDomain, oldAxis: hrAxis, newAxis: c.hrAxis)
+        hrAxis = c.hrAxis
+        sleepToday = c.sleepToday
+    }
+
+    /// The reads that follow `selectedDayOffset`: the selected day's Rest score + provenance, its HR
+    /// window + axis, the overlapping sleep band, today's in-progress Effort, and the one-shot auto-land.
+    /// A handful of queries, so this ALWAYS runs on a refresh / day-switch / tab-return, the screen stays
+    /// responsive even while the heavy history-wide set is deferred during a backfill (#755). The Rest tile
+    /// sparkline (`sparks["sleep_performance"]`) is derived from the SAME `restSeries` read here so the
+    /// tile's number and its mini-graph stay consistent and day-fresh. Byte-identical to the old inline
+    /// values; only the read's location moved.
+    ///
+    /// #860 item 1: the launch "land on the most recent data day" (#605/#739) is RETIRED. A fresh launch now
+    /// always shows today (offset 0, decided by `launchDayOffset` on the plain `@State selectedDayOffset`),
+    /// so a calibrating user whose newest data is days back is no longer stranded on that old day after an
+    /// app update. This pass therefore no longer mutates `selectedDayOffset`, so it has nothing to signal to
+    /// the caller and returns void.
+    ///
+    /// #932: how long a TODAY snapshot may be served before a re-mount pays a genuine reload. Live banking
+    /// does not bump `refreshSeq` (see the fast-path comment below), so this bounds the staleness of the
+    /// restored HR curve / live Effort against the 1Hz stream. Rapid sidebar switching (the measured #932
+    /// hitch) sits comfortably inside it, and even a genuine load runs up to ~30s behind live anyway (the
+    /// Collector flush cadence), so two minutes of cache is the same order of freshness the screen had.
+    private static let todayCacheMaxAge: TimeInterval = 120
+
+    private func loadDayScoped() async {
+        // #932: same-state re-mount → restore the prior day-scoped snapshot (no store queries). The exact
+        // twin of the #849 history-wide short-circuit in loadAll, for the reads that follow the SELECTED
+        // day: on a big library the day's hrBuckets + hrSamples reads cover 170k+ HR rows, and macOS
+        // cold-mounts this screen on every sidebar switch, so re-running them for byte-identical data is
+        // the measured #849/#932 frame degradation. The key pairs the seq with the VIEWED day's key, so
+        // swiping to another day misses (another day's snapshot is never served) and a day rollover misses
+        // even at an unchanged seq. FRESHNESS, stated honestly: continuous live banking does NOT bump
+        // `refreshSeq` (Collector flushes insert hrSample rows without a refresh(), and refresh() diffs
+        // only the day-level merged caches, never raw rows), so a TODAY snapshot goes quietly stale against
+        // the live stream. Today hits are therefore AGE-GATED (`todayCacheMaxAge`): rapid sidebar switching,
+        // the measured #932 pain, stays cached, while an older re-mount pays one genuine reload. A navigated
+        // PAST day is immutable at a given seq, so past-day hits carry no age limit. On a today hit the
+        // restored axis end is also re-extended to the current now (the cached end is the PREVIOUS load's
+        // now), the reclamp's designed same-day end-extension, so the in-progress framing stays honest
+        // without a query. Both key halves are captured HERE, before any await, so the snapshot at the tail
+        // is keyed by the state this pass actually loaded for.
+        let loadSeq = repo.refreshSeq
+        let loadDayKey = selectedDayKey
+        if repo.todayDayScopedLoadedSeq == loadSeq,
+           repo.todayDayScopedLoadedDayKey == loadDayKey,
+           let cached = repo.todayDayScopedCache,
+           selectedDayOffset != 0 || Date().timeIntervalSince(cached.bankedAt) < Self.todayCacheMaxAge {
+            restoreDayScoped(cached)
+            if selectedDayOffset == 0, let axis = hrAxis {
+                let nowEnd = Date()
+                if nowEnd > axis.upperBound {
+                    let extended = axis.lowerBound ... nowEnd
+                    hrZoomDomain = Self.reclampHrZoom(hrZoomDomain, oldAxis: axis, newAxis: extended)
+                    hrAxis = extended
+                }
+            }
+            return
+        }
+        #if DEBUG
+        // v7.7.2 regression guard: count only genuine day-scoped loads (the cache restore above returned
+        // BEFORE this and must not increment it), so a test can assert one fire per (seq, day).
+        repo.loadFireCounts["todayDayScoped", default: 0] += 1
+        #endif
+
+        // Rest series + the two provenance resolves, all day-keyed outputs, none consumes another's
+        // result, so fire them concurrently and await where first used.
+        async let restSeriesA       = repo.exploreSeries(key: "sleep_performance", source: "my-whoop")
+        async let dayCycleSeriesA   = repo.exploreSeries(
+            key: DayCycleIntelligenceIntegration.onsetKey, source: "my-whoop")
+        async let recoveryResolvedA = repo.resolvedSeries(key: "recovery", source: Repository.whoopSource)
+        async let restResolvedA     = repo.resolvedSeries(key: "sleep_performance", source: Repository.whoopSource)
+
+        // Rest SCORE for the logical day. `exploreSeries` already merges imported + computed
+        // `sleep_performance` (imported-wins), so a Bluetooth-only user sees the on-device Rest
+        // composite and an importer sees the export's figure, exactly like the Rest detail screen.
+        let restSeries = await restSeriesA
+        let dayCycleSeries = await dayCycleSeriesA
+        let restByDay = Dictionary(restSeries.map { ($0.day, $0.value) }, uniquingKeysWith: { _, last in last })
+        // The Rest TILE's sparkline (#614 follow-up). The tile's number is `restScore` (the Rest composite,
+        // 0–100) but its mini-graph used to plot raw sleep MINUTES (`sparks["sleep_total_min"]`), so the
+        // trend didn't track the score it sat under. Plot the SAME merged `sleep_performance` 0–100 series
+        // the score reads instead, windowed to the trailing 14 calendar days like every other spark.
+        let restSparkLocal = trailingWindow(restSeries, days: 14).map { $0.value }
+        sparks["sleep_performance"] = restSparkLocal
+        // The selected day's Rest, falling back to the series tail only when today itself is selected (a
+        // navigated past day with no Rest row shows ", " rather than borrowing the newest value) AND that
+        // tail night is still fresh. #977: a live 5.0 whose sleep never scores used to pin Rest to the
+        // weeks-old series tail forever; gate the tail-fallback on freshness so a stale tail falls through
+        // to the No-Data state instead of freezing.
+        let restScoreLocal = Self.freshRestScore(
+            todayValue: restByDay[selectedDayKey], lastDay: restSeries.last?.day,
+            lastValue: restSeries.last?.value, isTodaySelected: selectedDayOffset == 0,
+            todayKey: selectedDayKey)
+        restScore = restScoreLocal
+
+        // Resolve the displayed score row, then map computed rows through durable input provenance so the
+        // badge names the sensor/import provider rather than the device that ran NOOP's math.
+        var provenance: [String: String] = [:]
+        var providers: [String: ScoreInputProvider] = [:]
+        let recoveryResolved = await recoveryResolvedA
+        if let win = recoveryResolved.points.last(where: { $0.day == selectedDayKey }) {
+            provenance["recovery"] = win.source
+            providers["recovery"] = await repo.scoreInputProvider(
+                resolvedSource: win.source,
+                day: win.day,
+                metricKey: "recovery"
+            )
+        }
+        let restResolved = await restResolvedA
+        if let win = restResolved.points.last(where: { $0.day == selectedDayKey }) {
+            provenance["sleep_performance"] = win.source
+            providers["sleep_performance"] = await repo.scoreInputProvider(
+                resolvedSource: win.source,
+                day: win.day,
+                metricKey: "sleep_performance"
+            )
+        }
+        provenanceByMetric = provenance
+        providerByMetric = providers
+
+        // HR trend for the SELECTED day, 5-minute bucket means from that logical day's local midnight.
+        // For today the window runs to now (an in-progress curve); for a navigated past day it runs the
+        // full 24h to the next midnight. The logical day rolls at 04:00 (Repository.logicalDayStart), so
+        // in the small hours after midnight today still starts at yesterday's midnight rather than
+        // blanking to an empty new-calendar-day axis (#144).
+        let dayStart = Calendar.current.startOfDay(for: selectedLogicalDay)
+        let calendarStart = Int(dayStart.timeIntervalSince1970)
+        let calendarEnd: Int = selectedDayOffset == 0
+            ? Int(Date().timeIntervalSince1970)
+            : Int((Calendar.current.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart).timeIntervalSince1970)
+        let nextDay = Calendar.current.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
+        let nextDayKey = Repository.localDayKey(nextDay)
+        let cycleMarkers = dayCycleMode == .sleepOnset
+            ? await repo.exploreSeries(key: DayCycleIntelligenceIntegration.onsetKey, source: "my-whoop") : []
+        let windowStart = cycleMarkers.last(where: { $0.day == selectedDayKey }).map { Int($0.value) }
+            ?? calendarStart
+        let windowEndExclusive = cycleMarkers.last(where: { $0.day == nextDayKey }).map { Int($0.value) }
+            ?? calendarEnd
+        let windowEndInclusive = max(windowStart, windowEndExclusive - 1)
+        let hrBucketsLocal = await repo.hrBuckets(from: windowStart, to: windowEndInclusive, bucketSeconds: 300)
+        // A bucket with no samples is absent from the aggregate, so without a segment break the line
+        // joins its two neighbours and draws a steady climb across hours the strap recorded nothing.
+        let hrSegments = hrGapSegments(bucketTs: hrBucketsLocal.map(\.ts), bucketSeconds: 300)
+        let hrPointsLocal = hrBucketsLocal.enumerated()
+            .map { i, b in
+                TrendPoint(date: Date(timeIntervalSince1970: TimeInterval(b.ts)), value: b.bpm,
+                           segment: hrSegments[i])
+            }
+        hrPoints = hrPointsLocal
+        // The chart keeps plotting means; only the footer reads the samples behind them (#2032).
+        hrDayMin = hrBucketsLocal.map(\.minBpm).min()
+        hrDayMax = hrBucketsLocal.map(\.maxBpm).max()
+
+        // #316 / @63, the selected day's representative activity class for the Steps tile icon. Reads the
+        // day's step samples (now carrying `activityClass` after the v19 column) and takes the LAST non-nil
+        // class in the window as "what the wrist was doing most recently today". Reads the active strap +
+        // canonical UNION (like the HR curve / Effort above): a re-added strap banks its live step samples
+        // under its OWN fresh id, so a read pinned to the canonical "my-whoop" would drop the icon for a
+        // re-added strap (the #904/#908 family). nil (no classed sample) hides the icon.
+        let stepClassLocal = await repo.stepActivityClassLatest(from: windowStart, to: windowEndInclusive)
+        stepActivityClassToday = stepClassLocal
+
+        // #860 item 1: the launch auto-land (#605/#739 "snap to the most recent data day when today is
+        // empty") is RETIRED here. A fresh launch lands on today via `launchDayOffset` against the plain
+        // `@State selectedDayOffset` (which re-inits to 0 every process), so a calibrating user whose newest
+        // banked day is days back opens on TODAY, not on that old day. In-session day memory (#739/#614) is
+        // untouched: a tab-away + return keeps the navigated offset because this pass no longer rewrites it.
+
+        // In-progress Effort for TODAY (#402): score today's strain over the SAME window the HR curve
+        // above shows (logical-day midnight → now) so the gauge tracks the day live instead of lagging
+        // on the last persisted daily row. Uses the identical params the daily pass uses, Tanaka HRmax
+        // from age, today's resting HR (else the default), sex, so the live number matches what the
+        // engine will eventually persist. Below StrainScorer.minReadings the scorer returns nil and the
+        // gauge falls back to the stored row (never a fabricated value); a navigated past day clears it.
+        let liveStrainLocal: Double?
+        if selectedDayOffset == 0 {
+            let mode = DayCycleMode.persisted(UserDefaults.standard.string(forKey: DayCycleMode.storageKey))
+            let cycleOnset = dayCycleSeries.last(where: { $0.day <= selectedDayKey })
+                .map { Int($0.value.rounded()) }
+            let effortStart = mode == .sleepOnset ? (cycleOnset ?? windowStart) : windowStart
+            // An EXPLICIT limit, not the 8000 default: that default is chart-sized, and this read is
+            // whole-window. `hrSamples` is `ORDER BY ts ASC LIMIT`, so truncation drops the NEWEST rows —
+            // at the ~18k HR rows a real day banks, the default covered roughly the first ten hours and the
+            // live score silently stopped climbing after that. It failed safe (`effectiveEffort` takes the
+            // max, so the stored row simply won) which is why it went unnoticed. 200_000 is what every
+            // other whole-window HR consumer already passes.
+            let todayHr = await repo.hrSamples(from: effortStart, to: windowEndInclusive,
+                                               limit: 200_000)
+            // #2460: the manual HR-max override, then Tanaka, exactly as AnalyticsEngine resolves it
+            // for the STORED day. These two numbers meet in `effectiveEffort`, which takes the larger,
+            // so a live value on the formula's yardstick outvoted an override set because the real
+            // maximum is above it. See `ProfileStore.effortHRmax`.
+            let maxHR = profile.effortHRmax
+            let restHR = displayDay?.restingHr.map(Double.init) ?? StrainScorer.defaultRestingHR
+            let method = PuffinExperiment.effortMethod
+            let sex = profile.sex
+            // The full-day fingerprint and score are pure; do not occupy the main actor
+            // while the Today cards are scrolling or responding to touch.
+            liveStrainLocal = await Task.detached(priority: .utility) {
+                StrainScorer.strain(todayHr, maxHR: maxHR, restingHR: restHR,
+                                    method: method, sex: sex)
+            }.value
+        } else {
+            liveStrainLocal = nil
+        }
+        liveTodayStrain = liveStrainLocal
+        // Pin the chart axis to the loaded window, today midnight→now, a past day the full 24h, so
+        // a gap (e.g. a morning the strap wasn't banking) shows as empty space, not a late start.
+        let newAxis = Date(timeIntervalSince1970: TimeInterval(windowStart))
+            ... Date(timeIntervalSince1970: TimeInterval(windowEndExclusive))
+        // #829 - keep the HR zoom VALID across reloads. The window changes on a day step (a whole new day)
+        // and, on today, each refresh nudges the end to a fresh `now`. A day step clears the zoom so the new
+        // day opens at full scale; a same-day end-extension keeps the user's zoom but RE-CLAMPS it into the
+        // grown bounds (preserving its span) so a live sync never yanks them out of their zoom yet the window
+        // can never sit outside the day. `panned(deltaSeconds: 0)` is the pure re-clamp.
+        hrZoomDomain = Self.reclampHrZoom(hrZoomDomain, oldAxis: hrAxis, newAxis: newAxis)
+        hrAxis = newAxis
+
+        // Sleep session overlapping the window. Uses `allSleepSessions` (BOTH the imported and the
+        // on-device COMPUTED source), a Bluetooth-only user's sleep lives under the computed source,
+        // so the imported-only `sleepSessions` returns nothing. Keep blocks that actually overlap the
+        // displayed window, then resolve the day's bridged MAIN-night span via `SleepView.mainNightSpan`
+        // (offloaded to the Sleep tab hero and `AnalyticsEngine`'s daily total), not an ad hoc "longest
+        // single block" pick — that could disagree with the Sleep tab and the Coupled view's bed→wake
+        // read for a night stored as more than one block (#294). Drives the HR sleep band + the recovery
+        // marker's wake anchor.
+        let overlapping = await repo.allSleepSessions(days: selectedDayOffset + 2)
+            .filter { $0.endTs > windowStart && $0.startTs < windowEndExclusive }
+        let habitualMidsleepSecLocal = await repo.habitualMidsleepSec()
+        let sleepTodayLocal = SleepView.mainNightSpan(overlapping, habitualMidsleepSec: habitualMidsleepSecLocal)
+            .map { span in
+                CachedSleepSession(startTs: span.start, endTs: span.end,
+                                   efficiency: nil, restingHr: nil, avgHrv: nil, stagesJSON: nil)
+            }
+        sleepToday = sleepTodayLocal
+
+        // #932: snapshot everything just computed onto the long-lived `repo`, keyed by the (seq, day) this
+        // pass loaded FOR (both captured at entry), so a later re-mount with the same (seq, day) restores it
+        // in-memory instead of re-running the heavy reads. Skip the store when the pass was overtaken
+        // mid-await: a day swipe moves `selectedDayKey` (and `.task(id:)` cancels this pass) while the body
+        // runs to completion, so its outputs can straddle two days; caching that mix under the ENTRY key
+        // would serve it again later. The re-fired pass for the new key reloads + snapshots genuinely, so
+        // skipping here costs nothing but a cache miss. The snapshot is built from the LOCALS captured at
+        // each computation point, never from `@State` at tail time: a cancelled sibling pass's interleaved
+        // `@State` writes (its awaits still complete) can therefore never leak into this pass's bank.
+        guard loadDayKey == selectedDayKey, !Task.isCancelled else { return }
+        repo.todayDayScopedCache = TodayDayScopedCache(
+            restSpark: restSparkLocal,
+            restScore: restScoreLocal,
+            provenanceByMetric: provenance,
+            providerByMetric: providers,
+            hrPoints: hrPointsLocal,
+            stepActivityClassToday: stepClassLocal,
+            liveTodayStrain: liveStrainLocal,
+            hrAxis: newAxis,
+            sleepToday: sleepTodayLocal,
+            bankedAt: Date())
+        repo.todayDayScopedLoadedSeq = loadSeq
+        repo.todayDayScopedLoadedDayKey = loadDayKey
+    }
+
+    /// Post a single honest `.reading` update to the inbox when a refresh brought in genuinely NEWER
+    /// history (a WHOOP import or an overnight backfill that pushed the newest day forward). We compare
+    /// the MAX day-key in `repo.days`, not the count (#521): a background recompute rebuilds the window
+    /// via delete-then-reinsert, so the count momentarily dips and recovers, but the newest key is
+    /// unchanged, so churn never fires this. The very first load (empty baseline) records the key
+    /// silently; a navigated past day is ignored; the persisted key means a relaunch over the same
+    /// history never re-announces. The count of newly-forward days is real (keys strictly above the
+    /// previous max), never fabricated. Links to Trends.
+    private func announceNewDaysIfNeeded() {
+        guard selectedDayOffset == 0 else { return }
+        guard let newestKey = repo.days.map(\.day).max() else { return }   // no history yet
+        let previousKey = lastAnnouncedDayKey
+        defer { lastAnnouncedDayKey = newestKey }
+        // No baseline yet → record silently, never announce historical data on first sight.
+        guard !previousKey.isEmpty else { return }
+        // Only a STRICTLY newer day-key counts as new history (yyyy-MM-dd sorts chronologically).
+        guard newestKey > previousKey else { return }
+        // Honest count of how many distinct days arrived ABOVE the old watermark.
+        let added = Set(repo.days.map(\.day)).filter { $0 > previousKey }.count
+        guard added > 0 else { return }
+        updateStore.post(UpdateItem(
+            kind: .reading,
+            title: String(localized: "New data added"),
+            message: added == 1 ? String(localized: "1 new day of history landed. Open Trends to see it.")
+                                : String(localized: "\(added) new days of history landed. Open Trends to see them."),
+            deepLink: NavRouter.Destination.trends.rawValue
+        ))
+    }
+
+    /// Trailing-window values for a metric, NO fall back to all history. The section is labelled a
+    /// current trend ("14-day trend"), so a stale import must not render months-old points as if they
+    /// were recent (same spirit as the #23 trailing-window fix). The window is generous enough that a
+    /// genuinely sparse-but-recent series still renders, weight uses 90 days, and the Sparkline view
+    /// already handles 0/1 points (empty / a single head dot), so no fallback is needed for layout.
+    /// `latestString` reads `.last` of this windowed series, so a value older than the window shows
+    /// ", " rather than a stale number under a Today tile (#49).
+    private func sparkValues(_ key: String, source: String, window: Int) async -> [Double] {
+        // PERF: clamp the read at the store level to the trailing window instead of materializing the
+        // FULL history (the old default `days: 4000`) for a 14-point sparkline — this runs as ~10
+        // concurrent reads on every Today load. `repo.series(days:)` anchors its from-key at
+        // now − days·86400 while `trailingWindow` clamps at local-today − (window−1) calendar days, so
+        // `window + 1` reads a strict superset of the displayed window across any TZ/DST edge and
+        // `trailingWindow` below still applies the exact same calendar clamp as before — the rendered
+        // points are byte-identical to the full-history read.
+        let all = await repo.series(key: key, source: source, days: window + 1)   // windowed, asc
+        guard !all.isEmpty else { return [] }
+        return trailingWindow(all, days: window).map { $0.value }
+    }
+
+    /// Same as `sparkValues` but reads via `exploreSeries` so the on-device COMPUTED `DailyMetric`
+    /// column backs the sparkline for a BLE-only WHOOP user (no CSV/Health import). `series` reads
+    /// metricSeries only, which is empty for computed keys like `resp_rate` (the engine writes
+    /// `respRateBpm` on the DailyMetric row, not a metricSeries point); `exploreSeries` Layer 3
+    /// falls back to `dailyColumn` so the strap's own nightly respiratory rate fills the trend.
+    /// Mirrors the Android `rememberTrendWindow` which builds the resp spark from
+    /// `DailyMetric.respRateBpm` directly. Used for `resp_rate` (parity fix).
+    private func sparkValuesExplore(_ key: String, source: String, window: Int) async -> [Double] {
+        let all = await repo.exploreSeries(key: key, source: source, days: window + 1)
+        guard !all.isEmpty else { return [] }
+        return trailingWindow(all, days: window).map { $0.value }
+    }
+
+    /// Keep only points within the trailing `days` CALENDAR days ending TODAY (the phone's local date).
+    /// Was anchored to the most-recent point, which on a stale import pinned the window to months-old
+    /// data shown as a current trend (issue #23). ISO yyyy-MM-dd compares chronologically.
+    private func trailingWindow(_ points: [(day: String, value: Double)], days: Int) -> [(day: String, value: Double)] {
+        let cutoffKey = Repository.localDayKey(Calendar.current.date(byAdding: .day, value: -(days - 1), to: Date()) ?? Date())
+        return points.filter { $0.day >= cutoffKey }
+    }
+
+    /// Latest value of a loaded sparkline series, formatted, for tiles whose hero
+    /// can't be read off `appleDailyRows` (e.g. respiratory from apple-health).
+    private func latestString(_ key: String, decimals: Int, unit: String = "") -> String {
+        guard let last = sparks[key]?.last else { return "—" }
+        let n = decimals == 0 ? intString(last) : String(format: "%.\(decimals)f", locale: AppLanguage.activeLocale, last)
+        return unit.isEmpty ? n : "\(n) \(unit)"
+    }
+
+    /// The Weight tile's display string + an honest caption ("from profile" only on the fallback).
+    /// Prefers a real Apple-Health reading (today's daily, else the "weight" series' newest point so a
+    /// sparse-but-recent value still renders); when neither carries a weight, falls back to the user's
+    /// self-reported profile weight instead of ", " (#204). Always formatted through the shared
+    /// `UnitFormatter` so the Imperial/Metric toggle reaches this tile. Mirrors Android's `weightTile`.
+    private func weightTile(_ appleWeightKg: Double?) -> (value: String, caption: String) {
+        if let kg = appleWeightKg ?? sparks["weight"]?.last {
+            return (UnitFormatter.massFromKilograms(kg, system: unitSystem), String(localized: "latest"))
+        }
+        return (UnitFormatter.massFromKilograms(profile.weightKg, system: unitSystem), String(localized: "from profile"))
+    }
+
+    // MARK: - Derived text
+
+    /// Greeting word used as the section's trailing label (no lone text block).
+    private var greetingWord: String {
+        #if DEBUG
+        // DEBUG promo harness: pin the greeting to the active frame's wording. No-op otherwise.
+        if let f = DemoDayHarness.active { return f.greeting }
+        #endif
+        let h = Calendar.current.component(.hour, from: Date())
+        switch h {
+        case ..<12:   return String(localized: "Good morning")
+        case 12..<17: return String(localized: "Good afternoon")
+        default:      return String(localized: "Good evening")
+        }
+    }
+
+    /// Section overline naming the selected day, "Today"/"Yesterday"/"EEE d MMM".
+    private var selectedDayOverline: String {
+        switch selectedDayOffset {
+        case 0:  return String(localized: "Today")
+        case 1:  return String(localized: "Yesterday")
+        default:
+            return selectedLogicalDay.formatted(
+                .dateTime.weekday(.abbreviated).day().month(.abbreviated)
+                    .locale(AppLanguage.activeLocale)
+            )
+        }
+    }
+
+    /// A short recovery state word for the synthesis hero.
+    private func synthesisWord(_ score: Double?) -> String {
+        guard let s = score else { return String(localized: "No Data") }
+        // #1405: these are CHARGE/recovery-level words, a different axis from the ReadinessEngine training
+        // verdict (Run down / Strained / Balanced / Primed). They must NOT share a word, or the Synthesis
+        // card ("Steady") and the Charge-breakdown Readiness card ("Primed") read as the same thing
+        // contradicting itself. So the [70,88) band is "Strong" (which also matches this card's own "Charge
+        // is strong" detail copy), leaving "Primed" exclusively to the readiness engine. Keep parity with Kotlin.
+        switch s {
+        case ..<25:  return String(localized: "Depleted")
+        case ..<50:  return String(localized: "Low")
+        case ..<70:  return String(localized: "Steady")
+        case ..<88:  return String(localized: "Strong")
+        default:     return String(localized: "Peak")
+        }
+    }
+
+    /// Plain-English synthesis of recovery + sleep. Whole-phrase variants per (charge band × sleep
+    /// state), never a stitched tail fragment, so every combination is one clean catalog key.
+    private func synthesisDetail(_ d: DailyMetric?) -> String {
+        guard let d, let rec = d.recovery else {
+            return String(localized: "No metrics yet. Import your Whoop export or wear the strap to begin.")
+        }
+        // true = slept 7h+; false = short; nil = no banked duration.
+        let sleptWell: Bool? = d.totalSleepMin.map { $0 / 60.0 >= 7 }
+        switch rec {
+        case ..<50:
+            switch sleptWell {
+            case true?:  return String(localized: "Charge is low and sleep was consistent.")
+            case false?: return String(localized: "Charge is low but sleep ran short.")
+            case nil:    return String(localized: "Charge is low.")
+            }
+        case ..<70:
+            switch sleptWell {
+            case true?:  return String(localized: "Charge is steady and sleep was consistent.")
+            case false?: return String(localized: "Charge is steady but sleep ran short.")
+            case nil:    return String(localized: "Charge is steady.")
+            }
+        default:
+            switch sleptWell {
+            case true?:  return String(localized: "Charge is strong and sleep was consistent.")
+            case false?: return String(localized: "Charge is strong but sleep ran short.")
+            case nil:    return String(localized: "Charge is strong.")
+            }
+        }
+    }
+
+    private func sleepValue(_ d: DailyMetric?) -> String {
+        guard let m = d?.totalSleepMin else { return "—" }
+        let h = Int(m) / 60, mm = Int(m) % 60
+        return String(localized: "\(h)h \(mm)m")
+    }
+
+    /// #110: the Home sleep row's value is `totalSleepMin` — WHOOP's imported TST for the day, which can
+    /// legitimately differ from the Sleep tab's on-device re-staged night (with a WHOOP CSV *and* Apple
+    /// Health both imported). Label the row with its source + which night — the same "Whoop"/"On-device"
+    /// winner logic the Sleep tab's `nightSource` badge uses (`repo.importedSleep` keyed by the row's
+    /// wake-day, exactly as `sleepScoreSource` keys it) — so a WHOOP figure, or an older night at a
+    /// split-sleep / timezone edge, is never silently presented as "last night" with no provenance.
+    /// nil → the row keeps its static description (no banked sleep for the day).
+    private func sleepSourceSubtitle(_ d: DailyMetric?) -> String? {
+        guard let d, d.totalSleepMin != nil else { return nil }
+        let source = repo.importedSleep[d.day] != nil
+            ? Self.whoopBrandName : String(localized: "On-device")
+        // At offset 0 the row IS last night; a navigated past day names its real date so the label never
+        // over-claims "last night".
+        let night = selectedDayOffset == 0
+            ? String(localized: "last night")
+            : Self.lastChargeDateFmt(d.day)
+        return String(localized: "\(source) · \(night)")
+    }
+
+    /// The Rest tile's caption, hours-in-bed for the day, the figure that used to be the tile's
+    /// VALUE before #248 moved the Rest score there. Falls back to the efficiency read-out when no
+    /// duration is banked, and to nil so the tile shows no caption line at all when neither exists.
+    private func restCaption(_ d: DailyMetric?) -> String? {
+        if d?.totalSleepMin != nil { return sleepValue(d) }
+        return d?.efficiency.map { String(format: String(localized: "%.0f%% eff"), locale: AppLanguage.activeLocale, $0) }
+    }
+
+    /// Short "it's coming, not broken" caption for an unscored Effort/Rest tile on TODAY only. The
+    /// call sites only reach here when the score is genuinely absent; this adds the today-only gate so
+    /// a navigated PAST day with no score honestly stays a bare ", " (missing data, not mid-calibration).
+    /// Mirrors the recoveryCalibration today-only rule the Charge tile uses for its "N of 4" treatment.
+    private func buildingHint(_ metric: KeyMetric) -> String? {
+        Self.buildingHintCopy(metric, isToday: selectedDayOffset == 0)
+    }
+
+    /// The Component-2 "needs the strap" tile caption, the honest no-data state word a Charge/Rest tile
+    /// shows instead of a bare blank when there's no value, no calibration count and nothing to carry.
+    /// Matches `MetricTileState.needsStrap.title` verbatim so the tile and the explained note say the same
+    /// words, both resolve from the SAME catalog key, so they stay in lockstep in every locale.
+    static let needsStrapCaption = String(localized: "Needs the strap")
+
+    /// H10, the honest empty-state caption for a recovery-vital tile (HRV / Resting HR / SpO₂ / Respiratory)
+    /// when TODAY has no value yet and there's nothing to carry over. Those vitals are measured overnight, so
+    /// "After tonight's sleep" tells the user WHEN the tile fills rather than leaving a bare ", " beside a lone
+    /// unit that read as broken. Returns nil off-today (a past day keeps the plain unit, it's missing data the
+    /// user can't act on now). Pure copy/gate so it can be unit-tested without a live view. Mirror in Kotlin.
+    static func emptyVitalCaption(unit: String, isToday: Bool) -> String? {
+        guard isToday else { return nil }
+        return String(localized: "After tonight's sleep")
+    }
+
+    /// The Skin Temp card's value, extracted so the bimodal-column decision can be unit-tested without a
+    /// live view. Nil (no reading anywhere in the carry chain) reads as an em-dash rather than a number.
+    /// The Skin Temp card's value when the surface LEADS WITH THE ABSOLUTE (#1844) — the row supplies both
+    /// numbers and `SkinTempDisplay.leadReading` picks, so a night that measured a real temperature shows
+    /// one and only a night without falls back to the signed deviation. Nil (neither number anywhere in the
+    /// carry chain) reads as an em-dash. The `Double?` sibling below stays for the deviation-only callers.
+    static func skinTempCardValue(reading: SkinTempDisplay.Reading?, fahrenheit: Bool) -> String {
+        guard let reading else { return "—" }
+        return SkinTempDisplay.formatReading(reading, fahrenheit: fahrenheit)
+    }
+
+    static func skinTempCardValue(_ value: Double?, fahrenheit: Bool) -> String {
+        guard let value else { return "—" }
+        return SkinTempDisplay.format(value, fahrenheit: fahrenheit)
+    }
+
+    /// Pure copy/gate behind `buildingHint`, extracted so it can be unit-tested without a live view.
+    /// Rest fills in after a night's sleep; Effort fills in once cardio load is logged. Em-dash-free
+    /// house style. Returns nil off-today and for any metric other than Effort/Rest (#527).
+    static func buildingHintCopy(_ metric: KeyMetric, isToday: Bool) -> String? {
+        guard isToday else { return nil }
+        switch metric {
+        case .rest:   return String(localized: "Building, wear it tonight")
+        case .effort: return String(localized: "Building, moves as you do")
+        default:      return nil
+        }
+    }
+
+    /// Active calories (Apple) for the latest day, falling back to the sparkline tail.
+    private func caloriesValue(_ a: AppleDaily?) -> String {
+        if let kcal = a?.activeKcal { return intString(kcal) }
+        return latestString("active_kcal", decimals: 0)
+    }
+
+    private func workoutDuration(_ w: WorkoutRow) -> String {
+        let secs = w.durationS ?? Double(max(w.endTs - w.startTs, 0))
+        let mins = Int((secs / 60).rounded())
+        if mins >= 60 { return String(localized: "\(mins / 60)h \(mins % 60)m") }
+        return String(localized: "\(mins)m")
+    }
+
+    /// "d MMM · HH:mm–HH:mm", start-only when the row has no real end (#157). The "· N bpm"
+    /// segment was dropped: the StatTile caption is lineLimit(1) and date + range + bpm clips,     /// avg HR remains on the Workouts screen.
+    private func workoutCaption(_ w: WorkoutRow) -> String {
+        let start = Date(timeIntervalSince1970: TimeInterval(w.startTs))
+        let date = start.formatted(
+            .dateTime.day().month(.abbreviated).locale(AppLanguage.activeLocale)
+        )
+        guard w.endTs > w.startTs else { return "\(date) · \(Self.hrTimeFmt.string(from: start))" }
+        let end = Date(timeIntervalSince1970: TimeInterval(w.endTs))
+        return "\(date) · \(Self.hrTimeFmt.string(from: start))-\(Self.hrTimeFmt.string(from: end))"
+    }
+
+    /// Thousands-grouped integer string (steps / calories).
+    private func intString(_ v: Double) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = 0
+        return f.string(from: NSNumber(value: v)) ?? "\(Int(v.rounded()))"
+    }
+
+    // MARK: - Date parsing (yyyy-MM-dd, en_US_POSIX, LOCAL zone)
+    //
+    // Parses a `DailyMetric.day` key, which is written in the device's LOCAL zone
+    // (Repository.dayKeyFormatter sets no zone, the post-#277 local-day bucketing).
+    // It MUST parse in that same local zone: parsing a local-day key like "2026-06-14"
+    // as UTC yields 00:00Z, which is still June 13 in any negative-UTC zone, so the
+    // header subtitle then printed the previous day for everyone west of UTC (#319/#320).
+    // Matching dayKeyFormatter (no explicit zone) makes the parse→format round-trip an identity.
+
+    static let dayParser: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone.current
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    /// Local wall-clock time for the HR trend's x-axis / tooltip, the chart spans one day, so it must
+    /// show times, not the day-granularity default ("EEE d MMM"). Also formats the workout-tile caption's
+    /// time range (#157). The "jmm" skeleton respects the device's 12-/24-hour setting (#337): "7:10 AM"
+    /// where 12-hour is preferred, "19:10" where 24-hour is, instead of forcing one on everyone.
+    /// #1821: routed through AppClock so the Clock format setting reaches this label. Was a `static
+    /// let`, which would have frozen the reader's choice at first use until the app relaunched.
+    static var hrTimeFmt: DateFormatter { AppClock.hourMinuteFormatter() }
+}
+
+/// `.task(id:)` key combining the data refresh sequence with the selected day so a reload runs on
+/// either a data change or a day-navigation change (the HR trend + Rest score are day-scoped).
+private struct TodayLoadKey: Equatable {
+    let seq: Int
+    let offset: Int
+    let dayCycleMode: String
+}
+
+/// #849: an in-memory snapshot of everything `loadHistoryWide()` computes: the ~40 history-wide reads +
+/// the per-workout strap-HR derivation. Held on the long-lived `Repository` (NOT TodayView's `@State`),
+/// keyed by the `refreshSeq` it was built at, so a Today RE-MOUNT (TabView/module switch, or an
+/// Apple-Health import that recreates the view, both tear down `@State`) can RESTORE these values without
+/// re-running the heavy query pass. Restoring is a handful of in-memory assignments; the old code instead
+/// re-ran the full history-wide reload on every re-mount, which is the lag #849 reports returning to Today
+/// after an import. Built only after a real `loadHistoryWide()`; consumed when the seq still matches.
+struct TodayHistoryWideCache {
+    let sparks: [String: [Double]]
+    let stepsEstByDay: [String: Int]
+    let workouts: [WorkoutRow]
+    let appleDays: [AppleDaily]
+    let xiaomiDays: Int
+    let xiaomiSleeps: Int
+    let stressToday: Double?
+    let fitnessAgeToday: Double?
+    let vo2maxToday: Double?
+    let vitalityToday: Double?
+    // Hydration total/goal intentionally absent (#989): mutations don't bump refreshSeq, so a cached
+    // value could restore stale. TodayView re-reads hydration live on restore instead.
+}
+
+/// #849/#932: an in-memory snapshot of everything `loadDayScoped()` computes for ONE viewed day: the Rest
+/// score + its tile spark, the provenance winners, the selected day's 5-minute HR buckets, the day's step
+/// activity class, the live Effort, the pinned chart axis and the overlapping sleep band. Held on the
+/// long-lived `Repository` (NOT TodayView's `@State`), keyed by the (`refreshSeq`, viewed-day key) it was
+/// built at, so a Today RE-MOUNT with unchanged data (macOS cold-mounts the screen on every sidebar switch)
+/// can RESTORE these values without re-running the heavy `hrBuckets`/`hrSamples` reads, 170k+ HR rows/day
+/// on a big library, the measured #932 frame degradation. The day key half of the pair is what makes day
+/// navigation safe: another day's snapshot can never be served because its key differs. Built only after a
+/// real `loadDayScoped()`; consumed when BOTH the seq AND the day key still match (see
+/// `Repository.todayDayScopedLoadedSeq` / `todayDayScopedLoadedDayKey`).
+struct TodayDayScopedCache {
+    let restSpark: [Double]
+    let restScore: Double?
+    let provenanceByMetric: [String: String]
+    let providerByMetric: [String: ScoreInputProvider]
+    let hrPoints: [TrendPoint]
+    let stepActivityClassToday: Int?
+    let liveTodayStrain: Double?
+    let hrAxis: ClosedRange<Date>
+    let sleepToday: CachedSleepSession?
+    /// When the snapshot was banked. TODAY hits are age-gated on this (`todayCacheMaxAge`): live banking
+    /// does not bump `refreshSeq`, so an unbounded today snapshot would drift behind the 1Hz stream.
+    let bankedAt: Date
+}
+
+// MARK: - Live-observing leaf subviews (scroll-stutter isolation)
+//
+// TodayView itself does NOT observe `LiveState` (see the @EnvironmentObject note at the top of the
+// type). These small leaves each hold their OWN `@EnvironmentObject var live`, so a connected strap's
+// ~1 Hz publish re-renders only the affected dot / note / row, never the rings, scene, sparklines,
+// HR chart or cards. They render byte-for-byte what the inline code did before the extraction.
+
+/// #245: the sync-status state used by the Devices screen's larger sync card, resolved once from
+/// `LiveState`. THREE states mean the ABSENCE of active syncing reads as "caught up", not
+/// "missing indicator" (the real #245 confusion): actively offloading → `⟳ N`; idle with a known
+/// last-sync → `✓ Xm`; a 5/MG whose history sync is experimental (live-connected, no completed offload
+/// yet) → `✓ live`. `.hidden` only on a true cold start (the building-scores note owns that case). Twin
+/// of Android `SyncStatusChip`.
+enum SyncChipState: Equatable {
+    /// #689/#815 follow-up: `pagesBehind` is the strap's GET_DATA_RANGE ring backlog, sampled once at
+    /// connect (`LiveState.pagesBehindAtConnect`) and never re-polled, so the copy reports it "at
+    /// connect" rather than as a live figure. nil when no reply has landed this session, when the frame
+    /// did not decode, AND when the backlog is zero: a chip that is actively syncing while claiming
+    /// "0 pages behind" contradicts itself, and a zero sample carries nothing a reader can act on.
+    /// `resolve` applies that rule so both platforms drop the same case. Twin of Android
+    /// `SyncChipState.Syncing`.
+    case syncing(chunks: Int, pagesBehind: Int?)
+    case synced(agoText: String)
+    case experimentalLive
+    case hidden
+
+    @MainActor
+    static func resolve(live: LiveState) -> SyncChipState {
+        if live.backfilling {
+            // The zero rule above. Negative cannot come off the wire (the decoder returns a ring delta),
+            // but the bound reads the same either way. Android spells this `?.takeIf { it > 0 }`.
+            return .syncing(chunks: live.syncChunksThisSession,
+                            pagesBehind: live.pagesBehindAtConnect.flatMap { $0 > 0 ? $0 : nil })
+        }
+        if let ts = live.lastSyncedAt { return .synced(agoText: shortAgo(ts)) }
+        if live.historySyncExperimental { return .experimentalLive }
+        return .hidden
+    }
+
+    /// Compact relative age for the status card ("<1m" / "Nm" / "Nh" / "Nd") — deliberately terse.
+    ///
+    /// EVERY branch must read correctly with a trailing "ago", because that is the only way this value is
+    /// ever consumed (`DevicesView` wraps it in "Synced %@ ago" and "Strap history synced %@ ago"). The
+    /// sub-minute branch used to return the word "now", which produced the user-visible "Synced now ago"
+    /// for the first minute after any sync (#1472). "<1m" composes; it also needs no catalog entry, being
+    /// digits and symbols in every language.
+    private static func shortAgo(_ ts: TimeInterval) -> String {
+        let secs = max(0, Int(Date().timeIntervalSince1970 - ts))
+        if secs < 60 { return "<1m" }
+        let mins = secs / 60
+        if mins < 60 { return "\(mins)m" }
+        let hrs = mins / 60
+        if hrs < 24 { return "\(hrs)h" }
+        return "\(hrs / 24)d"
+    }
+}
+
+/// The compact 36pt recording-status light in the iOS top bar, a colour-coded dot (green recording,
+/// amber last-synced, red not recording, accent for experimental 5.0 history). Taps to Devices. Owns
+/// the `LiveState` observation so a live-HR tick refreshes only this dot.
+private struct RecordingStatusLight: View {
+    @EnvironmentObject private var live: LiveState
+    let selectedDayOffset: Int
+    let onTap: () -> Void
+
+    /// Drives the syncing pulse; toggled in `.task` while an offload runs (never during body eval).
+    @State private var pulsing = false
+
+    /// This `repeatForever` ring had NO motion gate of any kind — it pulsed under system Reduce
+    /// Motion too, which was already a bug (the Android twin's ConnectionDot had the same one, fixed
+    /// in #911). It also ran precisely while the strap was offloading history, i.e. while the app was
+    /// already busy. Gated on all three quiet signals now.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var motion = NoopMotionState.shared
+
+    /// Colour for the light: green recording, amber last-synced, red not recording, accent for
+    /// experimental history. Mirrors the prior `TodayView.recordingHue` semantics verbatim.
+    private func hue(_ state: RecordingState) -> Color {
+        switch state {
+        case .recording:           return StrandPalette.statusPositive
+        case .lastSynced:          return StrandPalette.statusWarning
+        case .notRecording:        return Color(red: 0.98, green: 0.27, blue: 0.23)
+        case .historyExperimental: return StrandPalette.accent
+        case .connectedNoData:     return StrandPalette.accent
+        }
+    }
+
+    var body: some View {
+        // The 36pt chip ALWAYS renders so the top-bar icon row never jumps when you scrub to a past day.
+        // A live recording state colours the dot (green / amber / red); a past day (no state) shows a muted
+        // dot and the chip is non-actionable, recording status only means something for today.
+        let state = TodayView.recordingState(live: live, selectedDayOffset: selectedDayOffset)
+        // #245: while the strap is actively offloading history, surface a visible SYNC indicator right in
+        // the header (users otherwise only saw progress under More → Live). This reads `live.backfilling`
+        // directly rather than adding a `RecordingState` case, so the pure mapper + its Kotlin twin stay
+        // untouched — a UI-only accent pulse, gated to today (a past day never syncs). The dot keeps its
+        // recording hue underneath; an expanding accent ring says "handing over history now".
+        let syncing = live.backfilling && selectedDayOffset == 0
+        Button(action: onTap) {
+            Circle().fill(StrandPalette.surfaceInset)
+                .frame(width: 36, height: 36)
+                .overlay {
+                    if syncing {
+                        // Expanding, fading accent ring behind a steady accent dot — a "pulling data" beat.
+                        Circle()
+                            .stroke(StrandPalette.accent, lineWidth: 2)
+                            .frame(width: 10, height: 10)
+                            .scaleEffect(pulsing ? 2.6 : 1.0)
+                            .opacity(pulsing ? 0.0 : 0.9)
+                        Circle().fill(StrandPalette.accent).frame(width: 10, height: 10)
+                    } else {
+                        Circle()
+                            .fill(state.map(hue) ?? StrandPalette.textTertiary.opacity(0.4))
+                            .frame(width: 10, height: 10)
+                    }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(state == nil && !syncing)
+        .accessibilityLabel(syncing ? syncingAccessibilityLabel
+            : (state?.accessibilityText ?? String(localized: "Recording status, not shown for a past day")))
+        // Run the repeating pulse only while syncing AND nothing is asking for quiet motion; the
+        // `.task(id:)` auto-cancels when the flag flips, so there is no timer left running once the
+        // offload ends (or Today goes away). Without the pulse the steady accent dot still says
+        // "syncing" — the information survives, only the loop stops.
+        .task(id: syncing) {
+            guard syncing, !motion.poseStill(reduceMotion) else { pulsing = false; return }
+            withAnimation(.easeOut(duration: 1.1).repeatForever(autoreverses: false)) { pulsing = true }
+        }
+    }
+
+    /// VoiceOver read-out while offloading: names the running chunk count so it matches the Live badge.
+    private var syncingAccessibilityLabel: String {
+        let n = live.syncChunksThisSession
+        return n > 0
+            ? String(localized: "Syncing strap history, chunk \(n)")
+            : String(localized: "Syncing strap history")
+    }
+}
+
+/// The "Syncing strap history…" note, shown only while a historical offload is running (#77). Owns the
+/// `LiveState` observation so the chunk count ticks without re-rendering the rest of Today.
+private struct SyncingHistoryNoteIfBackfilling: View {
+    @EnvironmentObject private var live: LiveState
+    var body: some View {
+        if live.backfilling { SyncingHistoryNote(chunks: live.syncChunksThisSession) }
+    }
+}
+
+/// #755: a zero-size leaf that mirrors `LiveState.backfilling` into a parent `@Binding` so TodayView can
+/// read the offload state to defer its heavy reads WITHOUT itself observing LiveState (which would re-flood
+/// the whole dashboard `body` on every ~1 Hz live tick, the scroll-stutter the rest of this file avoids).
+/// This leaf owns the observation but renders nothing and re-renders only itself; it pushes only the
+/// boolean EDGE up (not the per-tick chunk count), and writes the binding from `.onAppear`/`.onChange`
+/// (never during its own body evaluation). The parent's @State therefore flips ~twice per offload, not 1 Hz.
+private struct BackfillFlagBridge: View {
+    @EnvironmentObject private var live: LiveState
+    @Binding var flag: Bool
+    /// #1164: optional mirror of `LiveState.historyPendingSync` (strap has banked records newer than our
+    /// frontier). Bridged through the SAME invisible leaf so a second LiveState observer isn't added to
+    /// the view tree (the 1 Hz flood isolation the top-of-type note describes). nil when the caller
+    /// doesn't need it.
+    @Binding var pendingSyncFlag: Bool
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear {
+                if flag != live.backfilling { flag = live.backfilling }
+                if pendingSyncFlag != live.historyPendingSync { pendingSyncFlag = live.historyPendingSync }
+            }
+            .onChangeCompat(of: live.backfilling) { now in if flag != now { flag = now } }
+            .onChangeCompat(of: live.historyPendingSync) { now in if pendingSyncFlag != now { pendingSyncFlag = now } }
+    }
+}
+
+/// Honest strap-sync outcome row for the Data Sources card (ports the Android Live line, ed6a31d): the
+/// stalled-offload error when the last one died, else "History synced N ago". Hidden while an offload
+/// runs, the SyncingHistoryNote already says so. The `TimelineView` re-renders the relative label each
+/// minute. Owns the `LiveState` observation (scroll-stutter isolation).
+private struct StrapSyncRow: View {
+    @EnvironmentObject private var live: LiveState
+    var body: some View {
+        if !live.backfilling {
+            TimelineView(.periodic(from: .now, by: 60)) { context in
+                HStack(alignment: .top, spacing: 10) {
+                    SourceBadge("Strap sync",
+                                tint: live.lastSyncError != nil ? StrandPalette.statusWarning
+                                    : live.lastSyncedAt != nil ? StrandPalette.accent
+                                    : StrandPalette.textTertiary)
+                    Spacer()
+                    if let error = live.lastSyncError {
+                        Text(error)
+                            .font(StrandFont.captionNumber)
+                            .foregroundStyle(StrandPalette.statusWarning)
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if let at = live.lastSyncedAt {
+                        Text("History synced \(relativeAgo(at, now: context.date.timeIntervalSince1970))")
+                            .font(StrandFont.captionNumber)
+                            .foregroundStyle(StrandPalette.textSecondary)
+                    } else {
+                        Text("Not synced yet")
+                            .font(StrandFont.captionNumber)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Strap battery row for the Data Sources card (#159), shown ONLY while a strap is connected AND a
+/// reading exists, with its own leading divider so the row + divider appear/vanish together (no empty
+/// state). Owns the `LiveState` observation (scroll-stutter isolation).
+private struct StrapBatteryRow: View {
+    @EnvironmentObject private var live: LiveState
+
+    /// Battery tint, same thresholds as the menu-bar stat (MenuBarContent.batteryTone).
+    private func tint(_ pct: Double) -> Color {
+        switch pct {
+        case ..<15: return StrandPalette.statusCritical
+        case ..<35: return StrandPalette.statusWarning
+        default:    return StrandPalette.statusPositive
+        }
+    }
+
+    /// Level-banded battery glyph; the bolt variant when the strap reports charging.
+    private func symbol(_ pct: Double) -> String {
+        if live.charging == true { return "battery.100.bolt" }
+        switch pct {
+        case ..<13: return "battery.0"
+        case ..<38: return "battery.25"
+        case ..<63: return "battery.50"
+        case ..<88: return "battery.75"
+        default:    return "battery.100"
+        }
+    }
+
+    /// #713: "~X left" runtime from `live.batteryEstimate`. Under 48 hours we show hours so a nearly-flat
+    /// strap reads honestly ("~6h left"); at two days or more we round to days ("~9 days left"). nil (no
+    /// banked discharge yet, or charging) hides it, so the badge only ever shows an estimate we trust.
+    private var estimateText: String? {
+        guard live.charging != true, let est = live.batteryEstimate else { return nil }
+        let hours = est.hoursRemaining
+        guard hours.isFinite, hours > 0 else { return nil }
+        if hours < 48 {
+            return String(localized: "~\(Int(hours.rounded()))h left")
+        }
+        let days = Int((hours / 24).rounded())
+        return days == 1
+            ? String(localized: "~1 day left")
+            : String(localized: "~\(days) days left")
+    }
+
+    var body: some View {
+        // #2208: the strap's charge only when the strap is the active device.
+        if live.connected, live.activeIsWhoop, let pct = live.batteryPct {
+            Divider().overlay(StrandPalette.hairline)
+            HStack(spacing: 10) {
+                SourceBadge("Strap battery", tint: tint(pct))
+                Spacer()
+                HStack(spacing: 5) {
+                    Image(systemName: symbol(pct))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(tint(pct))
+                    Text("\(Int(pct.rounded()))%")
+                        .font(StrandFont.captionNumber)
+                        .foregroundStyle(StrandPalette.textSecondary)
+                    // The runtime estimate sits beside the %, dimmer, only when we have a trusted one.
+                    if let estimateText {
+                        Text("·")
+                            .font(StrandFont.captionNumber)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                        Text(estimateText)
+                            .font(StrandFont.captionNumber)
+                            .foregroundStyle(StrandPalette.textTertiary)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Strap battery \(Int(pct.rounded())) percent\(live.charging == true ? ", charging" : "")\(estimateText.map { ", \($0)" } ?? "")")
+            }
+        }
+    }
+}
+
+// MARK: - Explainability state models (Components 2 & 3 of the sleep-guidance spec)
+//
+// "No bare number without a STATE, a REASON, and a NEXT STEP." Each enum carries its own
+// verbatim copy from the 2026-06-20 spec so a score/tile never renders a lone blank. These are
+// pure value types with pure mappers so they unit-test off the live view, and they mirror 1:1
+// with the Kotlin Today lane (com.noop.ui, same case names, same order, same words).
+
+/// COMPONENT 2, the explained state of one score/tile on Today. `scored` carries the real value;
+/// the other three NEVER carry a number (the honesty rule, calibrating / needsStrap show no value,
+/// carried always stamped with its date). Each non-scored case yields a title, a detail line, and a
+/// next step the UI renders instead of a bare blank.
+enum MetricTileState: Equatable {
+    /// Today's own value exists, the caller renders the number itself; this case is the "all good" gate.
+    case scored
+    /// Baselines still cold-start: `nightsRemaining` more nights until the score is personal. No number.
+    case calibrating(nightsRemaining: Int)
+    /// A prior scored day shown pre-tonight (#543 carry-over). `date` is that scored day's own date.
+    /// `stale` is true when that day is older than the freshness cap (#779): the carry is still shown so the
+    /// recovery side isn't a bare blank, but it's relabelled "Latest sleep" so a weeks-old import is never
+    /// passed off as "Last night".
+    case carriedLastNight(date: String, stale: Bool)
+    /// No data for the period, strap not worn / not connected / not synced. No number.
+    case needsStrap
+
+    /// The state's short title. `scored` has no title (the value is the headline) so it returns nil.
+    /// Verbatim spec copy; `\(...)` interpolation feeds the dynamic value into the LocalizedStringKey slot.
+    var title: LocalizedStringKey? {
+        switch self {
+        case .scored:                       return nil
+        case .calibrating:                  return "Calibrating"
+        case .carriedLastNight(let date, let stale):
+            // A LocalizedStringKey literal so the extractor catalogues the "Latest sleep · %@" /
+            // "Last night · %@" format keys; the rendered English string is unchanged.
+            return stale ? "Latest sleep · \(date)" : "Last night · \(date)"
+        case .needsStrap:                   return "Needs the strap"
+        }
+    }
+
+    /// The one-line detail + next step. Verbatim spec copy.
+    var detail: LocalizedStringKey? {
+        switch self {
+        case .scored:
+            return nil
+        case .calibrating(let n):
+            // Whole-phrase singular/plural variants, never a stitched "night(s)" fragment, so each
+            // reads as one clean catalog key and still pluralises honestly.
+            return n == 1
+                ? "Building your baseline. About 1 more night until your scores are personal."
+                : "Building your baseline. About \(n) more nights until your scores are personal."
+        case .carriedLastNight(_, let stale):
+            // A fresh post-rollover carry tells you tonight's score is on its way; a stale carry (an older
+            // import, #779) instead explains the number is from that earlier session, not today.
+            return stale
+                ? "This is your last scored session. Wear the strap overnight for a fresh score."
+                : "Tonight's lands after you sleep with the strap on."
+        case .needsStrap:
+            return "No data for today. Was your strap worn and connected overnight?"
+        }
+    }
+
+    /// VoiceOver-friendly plain string of title + detail (no markdown interpolation surprises). nil when scored.
+    var accessibilityText: String? {
+        switch self {
+        case .scored:
+            return nil
+        case .calibrating(let n):
+            // Whole-string singular/plural variants, one key each, never a stitched tail fragment.
+            return n == 1
+                ? String(localized: "Calibrating. Building your baseline. About 1 more night until your scores are personal.")
+                : String(localized: "Calibrating. Building your baseline. About \(n) more nights until your scores are personal.")
+        case .carriedLastNight(let date, let stale):
+            return stale
+                ? String(localized: "Latest sleep, \(date). This is your last scored session. Wear the strap overnight for a fresh score.")
+                : String(localized: "Last night, \(date). Tonight's lands after you sleep with the strap on.")
+        case .needsStrap:
+            return String(localized: "Needs the strap. No data for today. Was your strap worn and connected overnight?")
+        }
+    }
+
+    /// Convenience for the hero, where calibration is already richly explained by the data-confidence
+    /// pill + Synthesis card + ring overlay, so the explained note defers to those for that one case.
+    var isCalibrating: Bool {
+        if case .calibrating = self { return true }
+        return false
+    }
+
+    /// PURE mapper (unit-testable), the honest precedence behind every Today score/tile state, given
+    /// the engine outputs already computed on the view. Mirror EXACTLY in Kotlin (same order of checks):
+    ///   1. today's own value exists            → `.scored`
+    ///   2. still mid-calibration (today only)  → `.calibrating(nightsRemaining)`
+    ///   3. a prior scored day to carry (#543)  → `.carriedLastNight(date, stale)`
+    ///   4. nothing banked anywhere             → `.needsStrap`
+    /// `nightsRemaining` is clamped to AT LEAST 1 so a boundary count never reads "0 more nights" while
+    /// calibration is genuinely still on (the singular/plural rule then reads the clamped value). Mirror
+    /// the Kotlin `coerceAtLeast(1)` exactly. `carriedStale` (#779) relabels an out-of-cap carry to
+    /// "Latest sleep" so a weeks-old import is never passed off as "Last night".
+    static func resolve(hasTodayValue: Bool,
+                        calibratingNightsRemaining: Int?,
+                        carriedDate: String?,
+                        carriedStale: Bool = false) -> MetricTileState {
+        if hasTodayValue { return .scored }
+        if let remaining = calibratingNightsRemaining { return .calibrating(nightsRemaining: max(1, remaining)) }
+        if let date = carriedDate { return .carriedLastNight(date: date, stale: carriedStale) }
+        return .needsStrap
+    }
+}
+
+/// COMPONENT 3, the strap's live recording status, mapped honestly from the BLE connection + last-sync.
+/// One clear chip on Today so people know it's working, or know it isn't and why. Mirrors the Kotlin
+/// Today lane 1:1 (same cases, same order, same words).
+enum RecordingState: Equatable {
+    /// Connected and saving data live.
+    case recording
+    /// Not connected now but synced `minutesAgo` minutes back, reconnect to pull the latest.
+    case lastSynced(minutesAgo: Int)
+    /// Strap not connected and nothing fresh to fall back on.
+    case notRecording
+    /// #580, a connected WHOOP 5/MG streaming live HR fine, but its firmware hands over no history
+    /// offload yet. NOT the WHOOP-4 "not recording" failure: the link is live, history sync is just
+    /// experimental on 5.0. Surfaced from `LiveState.historySyncExperimental`, overriding the mapper.
+    case historyExperimental
+    /// #612, connected with no live HR AND no evidence data is actually flowing — either this is the
+    /// strap's first-ever pairing (never once synced) or a WHOOP-4/generic strap whose last several
+    /// offloads all came back empty (`LiveState.sustainedEmptyOffload`). Distinct from `.notRecording`:
+    /// the link genuinely IS up, so claiming "Strap not connected" would be false.
+    case connectedNoData
+
+    /// The chip's short label. Verbatim spec copy; the dynamic "Xm" goes into the LocalizedStringKey slot.
+    var label: LocalizedStringKey {
+        switch self {
+        case .recording:                 return "Recording"
+        case .lastSynced(let mins):      return "Last synced \(mins)m ago"
+        case .notRecording:              return "Not recording"
+        case .historyExperimental:       return "Connected"
+        case .connectedNoData:           return "Connected"
+        }
+    }
+
+    /// The supporting detail line. Verbatim spec copy.
+    var detail: LocalizedStringKey {
+        switch self {
+        case .recording:           return "Your strap is connected and saving data."
+        case .lastSynced:          return "Reconnect to pull the latest."
+        case .notRecording:        return "Strap not connected. Tap to connect."
+        case .historyExperimental: return "History sync is experimental on 5.0."
+        case .connectedNoData:     return "No live heart rate or synced history yet this session."
+        }
+    }
+
+    /// VoiceOver plain string (label + detail).
+    var accessibilityText: String {
+        switch self {
+        case .recording:
+            return String(localized: "Recording. Your strap is connected and saving data.")
+        case .lastSynced(let mins):
+            return String(localized: "Last synced \(mins) minutes ago. Reconnect to pull the latest.")
+        case .notRecording:
+            return String(localized: "Not recording. Strap not connected. Tap to connect.")
+        case .historyExperimental:
+            return String(localized: "Connected. History sync is experimental on 5.0.")
+        case .connectedNoData:
+            return String(localized: "Connected. No live heart rate or synced history yet this session.")
+        }
+    }
+
+    /// PURE mapper (unit-testable), `recording` IFF (connected AND a live heart-rate sample is currently
+    /// present). A connection with no live HR yet (handshaking, no PPG, strap off the wrist) is honestly
+    /// NOT recording — but a genuinely connected strap that has never once synced, or one whose recent
+    /// offloads are a SUSTAINED streak of empty (`sustainedEmptyOffload`, #612), still IS connected, so
+    /// it reads `.connectedNoData` rather than the false "Strap not connected". Otherwise, if a last-sync
+    /// time is known, reads "Last synced Xm ago"; else "Not recording". `lastSyncedAt` / `now` are unix
+    /// seconds; the minute count clamps at >= 0 (strap-clock skew can't read negative) and uses ceil so a
+    /// 30-second-old sync reads "1m ago" rather than "0m ago". Mirror EXACTLY in Kotlin.
+    static func resolve(connected: Bool,
+                        heartRate: Int?,
+                        lastSyncedAt: TimeInterval?,
+                        sustainedEmptyOffload: Bool = false,
+                        now: TimeInterval = Date().timeIntervalSince1970) -> RecordingState {
+        if connected && heartRate != nil { return .recording }
+        if connected && heartRate == nil && (lastSyncedAt == nil || sustainedEmptyOffload) {
+            return .connectedNoData
+        }
+        if let at = lastSyncedAt {
+            let secs = max(0, now - at)
+            let mins = Int((secs / 60).rounded(.up))
+            return .lastSynced(minutesAgo: mins)
+        }
+        return .notRecording
+    }
+}
+
+// MARK: - Preview
+
+#if DEBUG
+#Preview("Control Center") {
+    let repo = Repository(deviceId: "preview")
+    let cal = Calendar(identifier: .gregorian)
+    let today = cal.startOfDay(for: Date())
+    var sample: [DailyMetric] = []
+    for i in stride(from: 39, through: 0, by: -1) {
+        let date = cal.date(byAdding: .day, value: -i, to: today)!
+        let day = Repository.dayString(date)
+        let phase = Double(i)
+        let rec = 48 + 34 * sin(phase / 5.0) + Double((i * 7) % 11)
+        let strain = 8 + 7 * abs(sin(phase / 4.0))
+        let total = 380 + 70 * sin(phase / 6.0)
+        sample.append(DailyMetric(
+            day: day, totalSleepMin: total, efficiency: 88 + 6 * sin(phase / 3.0),
+            deepMin: 95, remMin: 110, lightMin: total - 200, disturbances: 4,
+            restingHr: 50 + (i % 6), avgHrv: 58 + 16 * sin(phase / 4.0),
+            recovery: min(max(rec, 8), 99), strain: strain, exerciseCount: i % 3,
+            spo2Pct: 96, skinTempDevC: 33.4, respRateBpm: 14.6
+        ))
+    }
+    repo.days = sample
+    repo.loaded = true
+
+    return TodayView()
+        .environmentObject(repo)
+        .frame(width: 920, height: 940)
+        .preferredColorScheme(.dark)
+}
+#endif

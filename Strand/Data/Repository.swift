@@ -2498,3 +2498,1043 @@ final class Repository: ObservableObject {
     ///
     /// `MetricExplorerView` ran this scan itself, per screen open, as 59 serial `exploreSeries` calls. On
     /// the `my-whoop` partition (34 of the 60 descriptors) each of those walks `days` for the daily column
+    /// and then issues a store range query per entry in `computedReadIds` and `importedReadIds`, so one
+    /// open cost on the order of a couple of hundred store reads. The result was cached only in that
+    /// view's `@State`, and the data is the same whichever metric you opened — the view merely drops its
+    /// own descriptor from the list — so browsing N metric details paid the whole scan N times.
+    ///
+    /// Keyed on `deviceId` AND `refreshSeq`, not `refreshSeq` alone: `importedReadIds` / `computedReadIds`
+    /// are derived from the active strap id, and the only `refreshSeq` bump is inside the merge in
+    /// `refresh()`, so a re-point could otherwise change what these reads union without invalidating.
+    ///
+    /// Returns `nil` if cancelled, and a cancelled scan is NOT cached — the caller (which checks
+    /// `Task.isCancelled` per metric so navigating away mid-scan stops it) must not have a half-filled
+    /// catalog frozen in for the rest of the generation.
+    ///
+    /// DEFAULT WINDOW ONLY. Every entry is `exploreSeries`' default `days`/`fullHistory`, and the key
+    /// does not record them, so this cannot serve a caller that wants a different window — it would hand
+    /// back the default one and look like it had honoured the request. The correlation sweep is the only
+    /// caller and uses the defaults; anything needing `fullHistory` must call `exploreSeries` directly or
+    /// this must gain a window-aware key.
+    func exploreAllSeries() async -> [String: [(day: String, value: Double)]]? {
+        let key = "\(deviceId)|\(refreshSeq)"
+        if let cached = exploreAllCache, cached.key == key { return cached.byMetricID }
+        var byMetricID: [String: [(day: String, value: Double)]] = [:]
+        for descriptor in MetricCatalog.all {
+            if Task.isCancelled { return nil }
+            byMetricID[descriptor.id] = await exploreSeries(key: descriptor.key, source: descriptor.source)
+        }
+        exploreAllCache = (key, byMetricID)
+        return byMetricID
+    }
+
+    /// Backing store for [exploreAllSeries]. Main-actor isolated with the rest of the class, so it needs
+    /// no locking; one shared copy replaces the per-view-instance `@State` it supersedes.
+    private var exploreAllCache: (key: String, byMetricID: [String: [(day: String, value: Double)]])?
+
+    /// The merged DailyMetric column backing an Explore metric key, for the days the imported/computed
+    /// metricSeries doesn't cover (strap-only WHOOP 5 users). Mirrors InsightsView.dailyOutcome and
+    /// Android's dailyPick, extended to every Explore "my-whoop" key that maps to a daily column.
+    /// Also handles the Apple-compatible sleep aliases (asleep_min / deep_min / rem_min / core_min) the
+    /// resolver may request when filling an Apple candidate from its daily columns. Keys with no daily
+    /// column (avg_hr / max_hr …) return nil , they resolve from metricSeries only.
+    ///
+    /// `sleep_performance` (the Rest composite, 0–100) is NOT a stored column: IntelligenceEngine persists
+    /// it as a metricSeries point. But a Bluetooth-only WHOOP 5 user , and, crucially, the SELECTED
+    /// (just-synced) day before the heavy daily pass has projected the series , has the night's totals
+    /// banked on the DailyMetric row while the metricSeries point is still missing. Without this case the
+    /// resolver returned no Rest for that day and Today borrowed the latest historical value (#614). Derive
+    /// it on the fly from the same banked totals via the single source of truth
+    /// `AnalyticsEngine.Rest.composite(daily:)` , the SAME composite the series carries (what
+    /// IntelligenceEngine projects) , so the day resolves to its own Rest. Consistency is left to the
+    /// scorer's neutral default here (the daily row carries no regularity term). Mirrors Android
+    /// WhoopRepository.dailyColumn / RestScorer.restFromDaily.
+    ///
+    /// Internal + nonisolated (not private) so the pure `EditMergePrecedenceTests` can exercise the #614
+    /// derivation directly off the main actor, the same way Android's `internal fun dailyColumn` is
+    /// unit-tested. No non-test caller outside this type.
+    nonisolated static func dailyColumn(key: String, day d: DailyMetric) -> Double? {
+        switch key {
+        case "recovery":         return d.recovery
+        case "hrv":              return d.avgHrv
+        case "rhr", "resting_hr": return d.restingHr.map(Double.init)
+        case "strain":           return d.strain
+        case "resp_rate":        return d.respRateBpm
+        case "spo2":             return d.spo2Pct
+        case "skin_temp":        return d.skinTempDevC
+        case "sleep_total_min", "asleep_min": return d.totalSleepMin
+        case "sleep_efficiency": return d.efficiency
+        case "sleep_deep_min", "deep_min": return d.deepMin
+        case "sleep_rem_min", "rem_min":   return d.remMin
+        case "sleep_light_min", "core_min": return d.lightMin
+        case "sleep_performance": return AnalyticsEngine.Rest.composite(daily: d)
+        case "steps":            return d.steps.map(Double.init)
+        case "active_kcal", "energy_kcal": return d.activeKcalEst
+        default:                 return nil
+        }
+    }
+
+    /// Which of `catalog`'s metrics hold at least one reading — the question the Explore catalog list asks
+    /// to decide which rows get the faint "no data" dot.
+    ///
+    /// PERF: the list used to answer it by calling `exploreSeries` once PER METRIC and throwing the series
+    /// away, keeping only `isEmpty`. That is ~60 full-history reads, each walking `self.days`, building a
+    /// dictionary and sorting it on the main actor, to produce 60 booleans. This asks the cheap question
+    /// instead: one DISTINCT-key query per source (a handful in total), plus one in-memory pass for the
+    /// daily-column layer.
+    ///
+    /// The source precedence MIRRORS `exploreSeries` / `series` deliberately, or the dots would disagree
+    /// with the screens they point at:
+    /// - the canonical WHOOP source unions the imported AND computed read ids (`exploreSeries` reads both;
+    ///   note `availableKeys` below unions only the imported ones, which is why this does not reuse it);
+    /// - the daily-column fallback applies to the WHOOP source ONLY, exactly as `exploreSeries` gates it;
+    /// - every other source reads its own key set verbatim.
+    ///
+    /// One deliberate difference: `metricKeys` has no day window, while the old probe used
+    /// `exploreSeries`'s ~11-year default. A metric whose only rows predate that window now reads as
+    /// "has data" rather than showing the dot. That can only ever REMOVE a dot, never add a wrong one,
+    /// and "we hold readings for this, just very old ones" is the more truthful answer anyway.
+    ///
+    /// A store that will not open returns every id (i.e. "has data"), matching the old probe's
+    /// failures-default-to-no-dot behaviour: a diagnostic dot on every row would read as data loss.
+    func nonEmptyMetricIDs(_ catalog: [MetricDescriptor]) async -> Set<String> {
+        guard let store = await ensureStore() else { return Set(catalog.map(\.id)) }
+
+        // One DISTINCT-key query per distinct source (the WHOOP one fans out over its read ids).
+        var keysBySource: [String: Set<String>] = [:]
+        for source in Set(catalog.map(\.source)) {
+            var keys = Set<String>()
+            if source == canonicalDeviceId {
+                for id in importedReadIds + computedReadIds {
+                    keys.formUnion((try? await store.metricKeys(deviceId: id)) ?? [])
+                }
+            } else {
+                keys.formUnion((try? await store.metricKeys(deviceId: source)) ?? [])
+            }
+            keysBySource[source] = keys
+        }
+
+        // The merged daily column, which `exploreSeries` layers under the WHOOP series, is handled by the
+        // pure half below: in-memory over the already-published `days`, with `contains` short-circuiting
+        // on the first day that carries the key — nothing like the 60 full merges it replaces.
+        return Self.nonEmptyMetricIDs(catalog, keysBySource: keysBySource, days: days,
+                                      whoopSource: canonicalDeviceId)
+    }
+
+    /// The decision itself, split out from the queries so it is testable with no store and no app: given
+    /// which keys each source holds and the merged daily rows, which catalog ids have data.
+    nonisolated static func nonEmptyMetricIDs(_ catalog: [MetricDescriptor],
+                                              keysBySource: [String: Set<String>],
+                                              days: [DailyMetric],
+                                              whoopSource: String = Repository.whoopSource) -> Set<String> {
+        Set(catalog.lazy.filter { metric in
+            if keysBySource[metric.source]?.contains(metric.key) == true { return true }
+            // The daily-column fallback is WHOOP-only, exactly as `exploreSeries` gates it.
+            guard metric.source == whoopSource else { return false }
+            return days.contains { dailyColumn(key: metric.key, day: $0) != nil }
+        }.map(\.id))
+    }
+
+    func availableKeys(source: String) async -> [String] {
+        guard let store = await ensureStore() else { return [] }
+        // For the canonical WHOOP source, UNION the keys present under the active strap too, so a re-added
+        // strap's series keys still list alongside the canonical history's. Other sources read verbatim.
+        guard source == canonicalDeviceId, deviceId != canonicalDeviceId else {
+            return (try? await store.metricKeys(deviceId: source)) ?? []
+        }
+        var keys = Set<String>()
+        for id in importedReadIds { keys.formUnion((try? await store.metricKeys(deviceId: id)) ?? []) }
+        return keys.sorted()
+    }
+
+    /// Native journal answers live under this dedicated source id. The journal table has no
+    /// `source` column (PK is (deviceId, day, question)), so writing native answers under the
+    /// imported `deviceId` would let a CSV re-import silently overwrite them , and clears could
+    /// then delete imported rows. A separate device id keeps the two streams independent.
+    static let journalDeviceId = "noop-journal"
+
+    /// Logged behaviours (imported WHOOP journal ∪ native noop-journal) for correlation insights.
+    func journalEntries(days: Int = 4000) async -> [JournalEntry] {
+        guard let store = await ensureStore() else { return [] }
+        let now = Date()
+        let from = Self.dayString(now.addingTimeInterval(-Double(days) * 86_400))
+        let to = Self.dayString(now.addingTimeInterval(86_400))
+        var imported: [JournalEntry] = []
+        for id in importedReadIds { imported += (try? await store.journalEntries(deviceId: id, from: from, to: to)) ?? [] }
+        let native = (try? await store.journalEntries(deviceId: Self.journalDeviceId,
+                                                      from: from, to: to)) ?? []
+        return Self.mergeJournal(imported: imported, native: native)
+    }
+
+    /// Imported journal rows only (used by the logging card to adopt the export's exact question
+    /// strings into the catalog, so logged and imported days group under one behaviour).
+    func importedJournalEntries(days: Int = 4000) async -> [JournalEntry] {
+        guard let store = await ensureStore() else { return [] }
+        let now = Date()
+        let from = Self.dayString(now.addingTimeInterval(-Double(days) * 86_400))
+        let to = Self.dayString(now.addingTimeInterval(86_400))
+        var rows: [JournalEntry] = []
+        for id in importedReadIds { rows += (try? await store.journalEntries(deviceId: id, from: from, to: to)) ?? [] }
+        return rows
+    }
+
+    /// One day's native answers (question → answeredYes) for the logging card's chip state. A
+    /// targeted read , the merged list carries no deviceId, so it can't distinguish native rows.
+    func nativeJournalAnswers(day: String) async -> [String: Bool] {
+        guard let store = await ensureStore() else { return [:] }
+        let rows = (try? await store.journalEntries(deviceId: Self.journalDeviceId,
+                                                    from: day, to: day)) ?? []
+        return Dictionary(rows.map { ($0.question, $0.answeredYes) },
+                          uniquingKeysWith: { _, last in last })
+    }
+
+    /// One day's native numeric values (question → value) for the logging card's numeric fields.
+    /// Only rows that carry a numericValue appear; a plain yes/no answer is absent.
+    func nativeJournalNumeric(day: String) async -> [String: Double] {
+        guard let store = await ensureStore() else { return [:] }
+        let rows = (try? await store.journalEntries(deviceId: Self.journalDeviceId,
+                                                    from: day, to: day)) ?? []
+        var out: [String: Double] = [:]
+        for r in rows { if let v = r.numericValue { out[r.question] = v } }
+        return out
+    }
+
+    /// Distinct local-day keys (yyyy-MM-dd) in the inclusive range [from, to] that carry at least one
+    /// NATIVE journal entry (the "noop-journal" device id only — matching the Android widget's
+    /// `repo.journal(JOURNAL_DEVICE_ID, from, to)`). Backs the #627 Today journal widget's completion
+    /// strip. Read-only.
+    func nativeJournalDays(from: String, to: String) async -> Set<String> {
+        guard let store = await ensureStore() else { return [] }
+        let rows = (try? await store.journalEntries(deviceId: Self.journalDeviceId,
+                                                    from: from, to: to)) ?? []
+        return Set(rows.map { $0.day })
+    }
+
+    /// Union; the NATIVE row wins per (day, question) , the in-app answer is the user's most recent
+    /// explicit action and stays editable, unlike the immutable imported history.
+    nonisolated static func mergeJournal(imported: [JournalEntry], native: [JournalEntry]) -> [JournalEntry] {
+        var byKey: [String: JournalEntry] = [:]
+        for e in imported { byKey[e.day + "\u{1F}" + e.question] = e }
+        for e in native { byKey[e.day + "\u{1F}" + e.question] = e }
+        return byKey.values.sorted { ($0.day, $0.question) < ($1.day, $1.question) }
+    }
+
+    /// Write one native answer (day per the importer's wake-day convention).
+    func saveJournalAnswer(day: String, question: String, answeredYes: Bool, notes: String? = nil) async {
+        guard let store = await ensureStore() else { return }
+        _ = try? await store.upsertJournal(
+            [JournalEntry(day: day, question: question, answeredYes: answeredYes, notes: notes)],
+            deviceId: Self.journalDeviceId)
+    }
+
+    /// Write one native NUMERIC answer (#322): stores the value AND answeredYes=true, so the existing
+    /// BehaviorInsights with/without split treats a numeric log as "behaviour occurred" unchanged,
+    /// while the value is carried for dose-response. Day per the importer's wake-day convention.
+    func saveJournalNumeric(day: String, question: String, value: Double, notes: String? = nil) async {
+        guard let store = await ensureStore() else { return }
+        _ = try? await store.upsertJournal(
+            [JournalEntry(day: day, question: question, answeredYes: true, notes: notes,
+                          numericValue: value)],
+            deviceId: Self.journalDeviceId)
+    }
+
+    /// Per-question numeric series (question → [day: value]) over the imported ∪ native union, native
+    /// winning per (day, question). Only rows that carry a numericValue contribute, so a numeric
+    /// journal item ("caffeine mg", "alcohol units") becomes a daily series the effect ranker can
+    /// consume the same way it consumes any metric series. Behaviours logged only as yes/no never
+    /// appear here (nil numericValue), so this is additive and never perturbs the boolean effects.
+    func numericJournalSeries() async -> [String: [String: Double]] {
+        let entries = await journalEntries()
+        var out: [String: [String: Double]] = [:]
+        for e in entries {
+            if let v = e.numericValue { out[e.question, default: [:]][e.day] = v }
+        }
+        return out
+    }
+
+    /// Clear one native answer (never touches imported rows , scoped to the dedicated source id).
+    func clearJournalAnswer(day: String, question: String) async {
+        guard let store = await ensureStore() else { return }
+        _ = try? await store.deleteJournal(deviceId: Self.journalDeviceId, day: day, question: question)
+    }
+
+    /// All workouts (WHOOP + Apple Health + manual + grandfathered detected bouts), newest first.
+    ///
+    /// Legacy detected bouts remain surfaced with an honest "Detected" badge and stay editable,
+    /// dismissible and exportable; new scoring passes neither create nor reconcile them (#2187).
+    /// Dismissed spans are still filtered HERE so every consumer (Workouts, Today, Coach) preserves the
+    /// user's prior "not a workout" decisions and the confirmation card cannot resurrect those windows.
+    func workoutRows(days: Int = 4000) async -> [WorkoutRow] {
+        guard let store = await ensureStore() else { return [] }
+        let now = Int(Date().timeIntervalSince1970)
+        let lo = now - days * 86_400, hi = now + 86_400
+        // UNION every registered WHOOP + canonical (and computed siblings) so workouts banked before a
+        // re-add remain visible alongside every retained strap's live workouts.
+        // De-dup identical same-source rows that appear under both union ids by natural key (the cross-SOURCE
+        // dedup below only collapses strap-vs-Apple twins, not a row present in two strap namespaces).
+        var rows: [WorkoutRow] = []
+        // Every namespace in one list, shared with `deleteWorkout` so the two cannot disagree about where a
+        // row lives. Covers each raw id, its computed `-noop` sibling, Apple Health, imported lifting
+        // sessions (Hevy / Liftosaur) and imported activity FILES (#29: FIT / GPX / TCX, or a successful
+        // file import never appears here at all). HR is reconciled from the strap trace at the end.
+        for id in Self.workoutNamespaces(rawIds: rawPhysiologyReadIds(store: store)) {
+            rows += (try? await store.workouts(deviceId: id, from: lo, to: hi, limit: 5000)) ?? []
+        }
+        rows = Self.dedupWorkoutsByNaturalKey(rows)
+        let spans = WorkoutSource.parseDismissedSpans(dismissedDetectedSpans)
+        // #687: collapse the SAME activity tracked live under the strap AND imported from Health Connect /
+        // Apple Health into one richer entry , they sit under different sources so without this they show
+        // as two sessions. Dedup runs on the dismissed-filtered set, before the final newest-first sort.
+        let filtered = rows.filter { !WorkoutSource.isDismissed($0, spans: spans) }
+        // Workouts & GPS test mode: when on, run the dedup twin which returns the BYTE-IDENTICAL kept list
+        // plus a trace line per collapsed cross-source pair, tagged `.workouts`. Zero-cost when off (the gate
+        // is one UserDefaults bool read inside emitWorkouts), and the kept list equals dedupCrossSource(...)
+        // exactly, so the workout list the screen shows is unchanged.
+        let deduped: [WorkoutRow]
+        if TestCentre.active(.workouts), workoutsLog != nil {
+            let (kept, trace) = WorkoutSource.dedupCrossSourceTrace(filtered)
+            for line in trace { emitWorkouts(line) }
+            deduped = kept
+        } else {
+            deduped = WorkoutSource.dedupCrossSource(filtered)
+        }
+        let visible = deduped.sorted { $0.startTs > $1.startTs }
+        return await reconcileWorkoutHrWithTrace(visible, store: store)
+    }
+
+    /// DISPLAY-ONLY: reconcile each workout's shown Avg/Max HR with the strap trace that actually drives
+    /// its graph / zones / effort (#77, #499). The detail screen always charts (`workoutHrBuckets`) and
+    /// zone-bins (`workoutZoneMinutes`) the strap's own ~1 Hz samples over `[startTs, endTs]`; the
+    /// displayed Avg HR comes from the stored `avgHr`. Those can DIVERGE , a hand-edited Avg (128→139)
+    /// changes the number but not the trace, so the average no longer matches the graph/zones/effort
+    /// (#499). Here the stored field defers to the trace whenever the trace is present:
+    ///
+    ///  - STRAP-NATIVE rows (`manual` / detected `<id>-noop`) are charted/zoned/scored straight from this
+    ///    strap trace, so their Avg HR is ALWAYS recomputed as the true mean of those samples (and Max →
+    ///    true peak) , a manual edit can no longer drift them out of agreement with the graph.
+    ///  - IMPORTED rows (Apple Health / Health Connect / Whoop CSV) carry their OWN avg/max; we only FILL
+    ///    them when nil (and the strap happened to be worn), never overriding a real imported value.
+    ///
+    /// Requires `minSamples` (~1 min) so stray samples can't fabricate an average, and caps the per-row
+    /// HR reads so a huge history can't jank first paint. NEVER persisted , a read-time projection of the
+    /// trace (the workout PK upsert would wipe it anyway), recomputed on every load so display == graph
+    /// == zones == effort by construction. Kotlin twin: `WhoopRepository.fillWorkoutHrFromStrap`.
+    private func reconcileWorkoutHrWithTrace(_ rows: [WorkoutRow], store: WhoopStore,
+                                             minSamples: Int = 60, cap: Int = 300) async -> [WorkoutRow] {
+        // #833 (on-open freeze): this used to run a SEQUENTIAL per-row loop, each awaiting one
+        // `store.hrSamples(.., limit: 8000)` then reducing up to 8000 ints SYNCHRONOUSLY on the @MainActor
+        // (sum + max), for up to `cap` rows. On a deep history that beach-balled first paint. The eligible
+        // rows' reads run with BOUNDED concurrency (chunks of `readChunk`) so the single-connection store
+        // isn't swamped, and eligibility + the `cap` budget are resolved FIRST in row order (identical to
+        // the old loop: budget is spent on eligible rows top-down and reads stop once it hits 0), so exactly
+        // the same rows are read.
+        //
+        // #836 went further: the mean/peak is now a SQLite aggregate (`store.hrWindowStats`), so the common
+        // path materialises no rows at all and there is nothing left to reduce off-main — which retired the
+        // `reduceWorkoutHr` helper this comment used to describe. Rows are read only for a strain fill.
+        let readChunk = 8
+
+        // Phase 1 , resolve eligibility + spend the `cap` budget in ORIGINAL row order, exactly as the old
+        // sequential loop did. Only these indices get a trace read; everything else passes through verbatim.
+        // (Strap-native is recomputed in Phase 3 from the same `classify`, so it isn't carried here.)
+        var budget = cap
+        var eligibleIndices: [Int] = []
+        for (i, row) in rows.enumerated() {
+            let cls = WorkoutSource.classify(row.source)
+            let strapNative = cls == .manual || cls == .detected
+            // #961: a strap-native row whose Effort (strain) is nil is ALSO eligible even when its avgHr is
+            // already present, so a session that ended with an HR but no strain (sparse live HR at save)
+            // still gets its Effort backfilled once the strap trace covers the window. Needs the injected
+            // profile; without it the strain fill is skipped and eligibility is unchanged from before.
+            let needsStrainFill = strapNative && row.strain == nil && strainProfile != nil
+            guard row.endTs > row.startTs, budget > 0,
+                  strapNative || row.avgHr == nil || needsStrainFill else { continue }
+            budget -= 1
+            eligibleIndices.append(i)
+        }
+
+        // Phase 2 , read each eligible window with BOUNDED concurrency (chunks of `readChunk`) and reduce it
+        // OFF the main actor, then return only PLAIN Ints (index, avg, peak) from the child tasks. Keeping the
+        // `WorkoutRow` build out of the group means only Sendable scalars cross the task boundary; the row is
+        // rebuilt on the main actor in Phase 3. The samples are the very ones the graph + zones + effort use
+        // (strap deviceId, COALESCEd PPG fallback). Keyed by row index so reassembly stays in original order.
+        // #961: capture the injected profile ONCE (a Sendable scalar pair) so each child task can compute a
+        // backfill strain off the main actor. nil ⇒ no fill, and the strain slot always comes back nil.
+        let strainProfile = self.strainProfile
+        var reduced: [Int: (avg: Int, peak: Int, strain: Double?)] = [:]
+        for chunkStart in stride(from: 0, to: eligibleIndices.count, by: readChunk) {
+            let chunk = eligibleIndices[chunkStart..<min(chunkStart + readChunk, eligibleIndices.count)]
+            await withTaskGroup(of: (index: Int, avg: Int, peak: Int, strain: Double?)?.self) { group in
+                for idx in chunk {
+                    let startTs = rows[idx].startTs
+                    let endTs = rows[idx].endTs
+                    // Only strap-native rows still missing a strain get one computed (the fill target); an
+                    // imported row, or one that already has a strain, returns nil for the slot and keeps its
+                    // own. Resolve this on the main actor (WorkoutSource.classify) and capture the plain Bool,
+                    // so the child task crosses only Sendable scalars.
+                    let cls = WorkoutSource.classify(rows[idx].source)
+                    let wantStrain = (cls == .manual || cls == .detected) && rows[idx].strain == nil
+                    // #510: read HR under the workout's OWN recording strap, not a single active id. A detected
+                    // row's `source` IS its computed strap id ("<base>-noop"), so a bout auto-detected on a 2nd
+                    // WHOOP reads "<base>" instead of the active strap's empty window. Resolved on the main actor;
+                    // only the resulting Sendable String crosses into the task.
+                    let hrIds = Self.workoutHrDeviceIds(source: rows[idx].source, activeStrapId: deviceId,
+                                                        importedIds: importedReadIds)
+                    group.addTask { [hrIds] in
+                        // #836: aggregate in SQLite over the WHOLE window instead of reducing up to 8000
+                        // materialised rows. The old read capped at 8000, so a workout longer than ~2h13m
+                        // at 1 Hz reported the mean of its FIRST 8000 samples as the session average — wrong
+                        // on its own terms, and divergent from Kotlin, which aggregates the lot. This also
+                        // makes the common path (no strain fill) read no rows at all, which is strictly
+                        // better for the #833 freeze this function exists to avoid.
+                        guard let stats = try? await store.hrWindowStats(
+                                  primaryId: hrIds[0],
+                                  secondaryId: hrIds.count > 1 ? hrIds[1] : hrIds[0],
+                                  from: startTs, to: endTs),
+                              stats.n >= minSamples,
+                              let mean = stats.avg, let peak = stats.max else { return nil }
+                        let avg = Int(mean.rounded())
+                        // #961: recompute Effort from the SAME samples the graph/zones use, off-main. Uses the
+                        // app's StrainScorer with the injected HRmax + sex so it matches endWorkout's own score;
+                        // StrainScorer returns nil on a still-too-thin window (never a fabricated number).
+                        // Reads rows ONLY for this — StrainScorer needs the series, not an aggregate. The 8000
+                        // cap stays here: it bounds the strain window, not the average. (Kotlin does the same.)
+                        let strain: Double?
+                        if wantStrain, let p = strainProfile {
+                            let samples = (try? await store.hrSamples(deviceId: hrIds[0],
+                                                                      from: startTs, to: endTs,
+                                                                      limit: 8000)) ?? []
+                            strain = StrainScorer.strain(samples, maxHR: p.hrMax,
+                                                method: PuffinExperiment.effortMethod, sex: p.sex)
+                        } else {
+                            strain = nil
+                        }
+                        return (index: idx, avg: avg, peak: peak, strain: strain)
+                    }
+                }
+                for await result in group {
+                    if let r = result { reduced[r.index] = (avg: r.avg, peak: r.peak, strain: r.strain) }
+                }
+            }
+        }
+
+        // Phase 3 , reassemble in ORIGINAL order. For an eligible row that cleared `minSamples` apply the
+        // off-main reduction (strap-native → trace IS the source: override avg + max; imported → fill avg,
+        // keep imported max). Every other row passes through verbatim. Byte-identical to the old loop's row.
+        return zip(rows.indices, rows).map { i, row in
+            guard let r = reduced[i] else { return row }
+            let cls = WorkoutSource.classify(row.source)
+            let strapNative = cls == .manual || cls == .detected
+            let newMax = strapNative ? r.peak : (row.maxHr ?? r.peak)
+            // #961: FILL a nil Effort from the recomputed strain (never override a stored one). Display-only,
+            // like the avg/max reconcile , the workout-PK upsert would wipe it, and the backend rescore
+            // persists the durable value on the next analyze tick.
+            let newStrain = row.strain ?? r.strain
+            return WorkoutRow(startTs: row.startTs, endTs: row.endTs, sport: row.sport,
+                              source: row.source, durationS: row.durationS, energyKcal: row.energyKcal,
+                              avgHr: r.avg, maxHr: newMax, strain: newStrain, distanceM: row.distanceM,
+                              zonesJSON: row.zonesJSON, notes: row.notes, steps: row.steps)
+        }
+    }
+
+    /// #510 (Kotlin twin: `WhoopRepository.workoutHrDeviceIds`). The device ids whose `hrSample` rows back a
+    /// workout's Avg HR / Effort reconcile. A DETECTED row's own `source` IS its computed strap id
+    /// ("<base>-noop"), so strip the suffix to read HR under the raw "<base>" — a bout auto-detected on a
+    /// SECOND WHOOP no longer reads the active strap's empty window (which blanked its reconcile). MANUAL and
+    /// IMPORTED rows carry no strap id in `source`, so they reconcile against the active strap [activeStrapId]
+    /// as before; on a single-device install a detected "<base>-noop" strips to the active id, so the read is
+    /// byte-identical. (#836: the Kotlin twin used to key MANUAL rows on their stored deviceId instead —
+    /// a minor, display-only divergence from this file — but now reads the same active union Swift always
+    /// has, so a manual session recorded on a re-added/second strap reconciles correctly on both platforms.)
+    /// #856: the ids whose HR backs a workout's chart, zones and Avg HR, in read precedence.
+    ///
+    /// DETECTED rows return exactly ONE id — the strap that recorded the bout. Unioning here would mix
+    /// in HR from a strap that never recorded the session, which is what #510 fixed.
+    ///
+    /// MANUAL / IMPORTED rows carry no strap of their own, so they reconcile against "the worn strap",
+    /// which after a re-add may bank under the canonical id rather than the active one. Those get the
+    /// #814 read-spine union, active first so it wins per timestamp.
+    ///
+    /// At most two ids either way (`importedReadIds` is 1 or 2 by construction), and a single-WHOOP
+    /// install collapses to one in both branches — so every existing number is unchanged.
+    nonisolated static func workoutHrDeviceIds(source: String, activeStrapId: String,
+                                               importedIds: [String]) -> [String] {
+        guard WorkoutSource.classify(source) == .detected else { return importedIds }
+        return [source.hasSuffix("-noop") ? String(source.dropLast(5)) : source]
+    }
+
+    // MARK: - Workout editing (manual add/edit · relabel · dismiss · delete)
+    //
+    // Manual workouts live under the strap source (deviceId == `deviceId`, source "manual") , the same
+    // place v1.67's live-tracked sessions already land (AppModel.endWorkout). Legacy detected bouts live
+    // under the computed `computedDeviceId` with sport "detected". New scoring passes preserve those rows;
+    // the dismissal list remains part of the transition contract and keeps prior user intent intact.
+
+    /// The persisted legacy detected spans ("startTs:endTs"). Read straight off UserDefaults so the read
+    /// filter, mutators and confirmation-candidate selector share one source of truth.
+    private var dismissedDetectedSpans: [String] {
+        get { UserDefaults.standard.stringArray(forKey: WorkoutSource.dismissedDefaultsKey) ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: WorkoutSource.dismissedDefaultsKey) }
+    }
+
+    /// Persist a retroactive / edited manual workout under the strap source. `replacing` is the row the
+    /// edit started from:
+    ///  - editing a grandfathered DETECTED bout ("Edit details…") first saves this manual row, then
+    ///    retires the original while retaining its legacy dismissal marker;
+    ///  - editing a MANUAL row whose natural key (startTs/sport) changed first saves the replacement,
+    ///    then retires the stale strap row. A failed write therefore preserves the original;
+    ///  - an IMPORTED row is never passed here as `replacing` (duplicating one is a pure add), so its
+    ///    history is never touched.
+    func saveManualWorkout(_ row: WorkoutRow, replacing old: WorkoutRow? = nil) async {
+        guard let store = await ensureStore() else { return }
+        if let old, WorkoutSource.classify(old.source) == .detected {
+            // Write the replacement first. If that insert fails, the grandfathered source row and its
+            // visibility remain untouched; a failed explicit edit must not turn into data loss.
+            do { _ = try await store.upsertWorkouts([row], deviceId: deviceId) }
+            catch { return }
+            await dismissDetected(old)
+            return
+        } else if let old, old.startTs != row.startTs || old.sport != row.sport {
+            // Write the replacement before deleting anything. If SQLite rejects the insert, leave both the
+            // original row and its route untouched; if the later delete fails, the recoverable result is two
+            // rows rather than lost history.
+            do { _ = try await store.upsertWorkouts([row], deviceId: deviceId) }
+            catch { return }
+            // #10: the GPS route lives in RouteStore keyed by the natural key (startTs + sport), NOT in the
+            // DB row. Copy it only after the replacement row is durable. Keep the old copy until the old
+            // DB row is successfully retired, so a delete failure preserves both complete versions.
+            // WITH points: this re-stores under a new natural key, and `load` hands back a drawable route
+            // only, so a plain load here would drop the recorded measurements on every edit.
+            let oldRoute = RouteStore.loadWithPoints(startTs: old.startTs, sport: old.sport)
+            if let route = oldRoute {
+                RouteStore.store(route, startTs: row.startTs, sport: row.sport)
+            }
+            do {
+                _ = try await store.deleteWorkouts(deviceId: deviceId, sport: old.sport,
+                                                   from: old.startTs, to: old.startTs)
+                if oldRoute != nil {
+                    RouteStore.remove(startTs: old.startTs, sport: old.sport)
+                }
+            } catch {
+                // Replacement and both route keys remain available; retrying the edit is safe.
+            }
+            return
+        }
+        _ = try? await store.upsertWorkouts([row], deviceId: deviceId)
+    }
+
+    /// Re-label a legacy detected bout: copy it to a manual strap row with the chosen sport, then delete
+    /// the detected original. The analytics detector may still enrich this real row on a later pass, but
+    /// it no longer recreates a generic detected twin. (#107/#2187)
+    func relabelDetected(_ row: WorkoutRow, sport: String) async {
+        guard let store = await ensureStore() else { return }
+        guard WorkoutSource.classify(row.source) == .detected else { return }
+        let trimmed = sport.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        let manual = WorkoutRow(startTs: row.startTs, endTs: row.endTs, sport: trimmed, source: "manual",
+                                durationS: row.durationS, energyKcal: row.energyKcal,
+                                avgHr: row.avgHr, maxHr: row.maxHr, strain: row.strain,
+                                distanceM: row.distanceM, zonesJSON: row.zonesJSON, notes: row.notes,
+                                steps: row.steps)
+        do { _ = try await store.upsertWorkouts([manual], deviceId: deviceId) }
+        catch { return }
+        // Retire through the shared path so the legacy marker also prevents resurrection if deletion
+        // fails or the manual replacement is later removed.
+        await dismissDetected(row)
+    }
+
+    /// Dismiss a grandfathered DETECTED bout the user says isn't a workout. Records its span for legacy
+    /// compatibility and suggestion suppression, then deletes the current row so it disappears immediately.
+    /// Idempotent: a span already present isn't duplicated. (#107/#2187)
+    func dismissDetected(_ row: WorkoutRow) async {
+        guard WorkoutSource.classify(row.source) == .detected else { return }
+        let token = WorkoutSource.dismissedToken(for: row)
+        var spans = dismissedDetectedSpans
+        if !spans.contains(token) { spans.append(token); dismissedDetectedSpans = spans }
+        guard let store = await ensureStore() else { return }
+        // The displayed history is a union across current and archived computed ids; `source` is the
+        // detected row's owning id and is therefore the only safe deletion target.
+        _ = try? await store.deleteWorkouts(deviceId: row.source, sport: row.sport,
+                                            from: row.startTs, to: row.startTs)
+    }
+
+    /// Delete ONE workout by natural key. A detected row carries its computed owner in `source` and also
+    /// gets a durable dismissal marker; everything else the screen can delete (manual) lives under the
+    /// active strap id.
+    func deleteWorkout(_ row: WorkoutRow) async {
+        if WorkoutSource.classify(row.source) == .detected { await dismissDetected(row); return }
+        guard let store = await ensureStore() else { return }
+        // Sweep every STRAP namespace, not just the active one. A manual row banked under a retained
+        // strap or a computed sibling is shown by `workoutRows` and was previously undeletable: the
+        // delete touched one namespace, the reload re-read the row from another, and it reappeared
+        // (#2278).
+        //
+        // Import namespaces are deliberately excluded, see `deletableWorkoutNamespaces`: imported
+        // history is read-only and no UI offers to remove it.
+        //
+        // Narrow by construction. The natural key is exact (`sport` plus a single `startTs`), so this
+        // removes the row the wearer tapped and its copies in the strap namespaces, nothing else. An
+        // overlapping-but-differently-keyed session is NOT touched; collapsing those is the dedup's job
+        // at display time, not a delete's.
+        for id in Self.deletableWorkoutNamespaces(rawIds: rawPhysiologyReadIds(store: store)) {
+            _ = try? await store.deleteWorkouts(deviceId: id, sport: row.sport,
+                                                from: row.startTs, to: row.startTs)
+        }
+    }
+
+    /// #64: merge two-or-more overlapping / adjacent MANUAL or DETECTED sessions into ONE manual session
+    /// (`merged`, built by the pure `WorkoutMerge.merge`), then retire the originals. Imported history is
+    /// NEVER passed here (the caller gates on `WorkoutMerge.canMerge`, and this only writes the manual-row
+    /// path), so the imported-read-only invariant holds. Sequence:
+    ///   1. re-key at most one GPS route onto the merged natural key (the longest, matching #10), dropping
+    ///      the others so no route is orphaned;
+    ///   2. save the merged row under the strap id (the manual path);
+    ///   3. per original: a DETECTED bout is retired with its legacy dismissal marker, a
+    ///      MANUAL row is deleted by natural key, BUT never touch a source that equals the merged row's
+    ///      own natural key (a detected original that shares the merged start/sport would otherwise dismiss
+    ///      a span the merged row now occupies).
+    /// The caller runs `analyzeRecent` (rescores the merged row's strain from the strap HR, the #598
+    /// pattern) + reloads afterwards.
+    func mergeWorkouts(_ rows: [WorkoutRow], into merged: WorkoutRow) async {
+        guard rows.count >= 2 else { return }
+        // Pick the richest route to carry onto the merged key BEFORE deleting the originals (the DB write
+        // below doesn't drop routes, so we read + move them explicitly). Keep the longest polyline.
+        var bestRoute: (route: WorkoutRoute, startTs: Int, sport: String)?
+        for r in rows {
+            // WITH points, for the same reason as the edit path: the winner is re-stored under the merged
+            // key, so dropping its measurements here would lose them silently.
+            guard let route = RouteStore.loadWithPoints(startTs: r.startTs, sport: r.sport) else { continue }
+            if bestRoute == nil || route.polyline.count > bestRoute!.route.polyline.count {
+                bestRoute = (route, r.startTs, r.sport)
+            }
+        }
+
+        // Save the merged manual row before retiring any source row. `saveManualWorkout` deliberately
+        // swallows persistence failures for UI callers, but this destructive follow-up must know whether
+        // the insert succeeded: a failed merge write must leave every original untouched.
+        guard let store = await ensureStore() else { return }
+        do { _ = try await store.upsertWorkouts([merged], deviceId: deviceId) }
+        catch { return }
+
+        // Retire each original. Skip any row whose natural key matches the merged row's, so we never
+        // dismiss/delete the span the merged row now owns.
+        for r in rows where !(r.startTs == merged.startTs && r.sport == merged.sport) {
+            switch WorkoutSource.classify(r.source) {
+            case .detected: await dismissDetected(r)
+            case .manual:   await deleteWorkout(r)
+            case .whoop, .apple, .lifting, .activityFile:
+                // Defensive: canMerge already excludes imported rows; never rewrite imported history.
+                continue
+            }
+            // Drop each original's route unless it's the one we're re-keeping onto the merged key.
+            if !(bestRoute?.startTs == r.startTs && bestRoute?.sport == r.sport) {
+                RouteStore.remove(startTs: r.startTs, sport: r.sport)
+            }
+        }
+
+        // Move the kept route onto the merged natural key, then drop it from the old key.
+        if let best = bestRoute, !(best.startTs == merged.startTs && best.sport == merged.sport) {
+            RouteStore.store(best.route, startTs: merged.startTs, sport: merged.sport)
+            RouteStore.remove(startTs: best.startTs, sport: best.sport)
+        }
+    }
+
+    /// #64: bulk-delete the selected sessions, routing per class exactly like the single-row path
+    /// (detected → durable dismiss, manual → delete). Imported rows are never selectable, so never reach
+    /// here. The caller reloads afterwards.
+    func bulkDeleteWorkouts(_ rows: [WorkoutRow]) async {
+        for r in rows {
+            switch WorkoutSource.classify(r.source) {
+            case .detected: await dismissDetected(r)
+            case .manual:   await deleteWorkout(r)
+            case .whoop, .apple, .lifting, .activityFile: continue
+            }
+        }
+    }
+
+    // MARK: - Auto-detect workouts , the opt-in "Looks like a workout?" Today prompt
+    //
+    // This is the only path that can create a NEW visible automatically suggested workout, and it still
+    // saves nothing until the user taps Save. The analytics detector remains internal for daily scoring
+    // and overlap enrichment; it no longer persists generic `sport="detected"` rows. Both historical
+    // dismissal stores are honored during the transition so retiring that writer cannot resurrect a bout.
+
+    /// Dismissed AUTO-DETECT spans ("startSec:endSec"). The key remains distinct for backup compatibility;
+    /// candidate selection also honors the legacy `dismissedDetected` intervals during the transition.
+    private static let autoDetectDismissedKey = "workouts.autoDetectDismissed"
+    private var autoDetectDismissedSpans: [String] {
+        get { UserDefaults.standard.stringArray(forKey: Self.autoDetectDismissedKey) ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: Self.autoDetectDismissedKey) }
+    }
+
+    /// Token for one auto-detect span (matches the detector's integer seconds).
+    nonisolated private static func autoDetectToken(_ w: DetectedWorkout) -> String {
+        "\(w.startSec):\(w.endSec)"
+    }
+
+    /// Select the newest published suggestion after applying BOTH durable dismissal contracts. The
+    /// suggestion detector historically used exact span tokens; engine-created rows used half-open overlap
+    /// tombstones because a re-score could shift the inferred boundary by a few seconds. Preserve both
+    /// semantics so neither kind of prior dismissal can reappear during the unification.
+    nonisolated static func selectAutoDetectCandidate(
+        _ candidates: [DetectedWorkout],
+        autoDismissedTokens: [String],
+        detectedDismissedTokens: [String]
+    ) -> DetectedWorkout? {
+        let exact = Set(autoDismissedTokens)
+        let legacy = WorkoutSource.parseDismissedSpans(detectedDismissedTokens)
+        return candidates
+            .filter { candidate in
+                !exact.contains(autoDetectToken(candidate))
+                    && !legacy.contains { span in
+                        candidate.startSec < span.end && span.start < candidate.endSec
+                    }
+            }
+            .max(by: { $0.startSec < $1.startSec })
+    }
+
+    /// Hard cap on the dismissed-span list , a backstop so the UserDefaults array can't grow without
+    /// bound even in pathological use. 200 most-recent (by span END) is far more than detection's ~2-day
+    /// window can ever re-surface; the age prune below normally keeps it much shorter. Mirrors Android.
+    private static let autoDetectDismissedMax = 200
+    /// Spans whose END is older than this many seconds can never be re-suggested (detection only scans
+    /// the last ~2 days), so we drop them. 30 days, matching the Android twin byte-for-byte.
+    private static let autoDetectDismissedMaxAgeSec = 30 * 86_400
+
+    /// Parse the END time (seconds) out of a "startSec:endSec" token; nil if malformed.
+    private func autoDetectTokenEnd(_ token: String) -> Int? {
+        guard let colon = token.lastIndex(of: ":") else { return nil }
+        return Int(token[token.index(after: colon)...])
+    }
+
+    /// Prune the dismissed-span list: drop spans whose END is older than ~30 days (they can never be
+    /// re-suggested anyway), then hard-cap to the `autoDetectDismissedMax` most-recent (by END) as a
+    /// backstop. Malformed tokens are kept (treated as newest) so we never silently lose data on a
+    /// parse miss. Byte-mirrored in the Android `AutoWorkoutPrefs.prune`.
+    private func prunedAutoDetectSpans(_ spans: [String], now: Int) -> [String] {
+        let cutoff = now - Self.autoDetectDismissedMaxAgeSec
+        // Drop anything that aged out; an unparseable token survives the age filter.
+        let fresh = spans.filter { token in
+            guard let end = autoDetectTokenEnd(token) else { return true }
+            return end >= cutoff
+        }
+        guard fresh.count > Self.autoDetectDismissedMax else { return fresh }
+        // Over the cap , keep the most-recent by END (unparseable sort as newest). Sort indices so we
+        // preserve the original list order among the kept entries and never collapse equal tokens.
+        let keepIdx = Set(fresh.indices
+            .sorted { (autoDetectTokenEnd(fresh[$0]) ?? .max) > (autoDetectTokenEnd(fresh[$1]) ?? .max) }
+            .prefix(Self.autoDetectDismissedMax))
+        return fresh.indices.filter { keepIdx.contains($0) }.map { fresh[$0] }
+    }
+
+    /// Run the opt-in detector over the last `daysBack` days of HR and return the single best
+    /// candidate to suggest , newest first , that is NOT already saved and NOT previously dismissed.
+    /// Returns nil when the toggle is off, there's nothing to suggest, or detection finds nothing.
+    /// PURE READ: never writes a workout. The window scans from `daysBack` days ago to now.
+    func autoDetectCandidate(daysBack: Int = 2) async -> DetectedWorkout? {
+        guard PuffinExperiment.autoDetectWorkoutsEnabled else { return nil }
+        let now = Int(Date().timeIntervalSince1970)
+        let from = now - daysBack * 86_400
+        let samples = await hrSamples(from: from, to: now, limit: 200_000)
+        guard samples.count >= 2 else { return nil }
+        let hr = samples.map { (ts: $0.ts, bpm: $0.bpm) }
+
+        // Resting HR: most recent nightly RHR in range, else the detector's own default (60).
+        let restingBpm = days.last(where: { $0.restingHr != nil })?.restingHr
+
+        // Exclude every already-saved workout window (any source , strap, manual, imported, detected).
+        let saved = await workoutRows()
+        let savedSpans = saved.map { SavedWorkoutSpan(startSec: $0.startTs, endSec: $0.endTs) }
+
+        // Workouts & GPS test mode: the published 12-minute result remains byte-identical. Aggregate,
+        // local-only comparisons include that 12-minute baseline plus the 10- and 15-minute alternatives.
+        // Shadow candidates are compared only with manual/imported labels; legacy detector rows are not
+        // ground truth. No shadow output can mutate the DB, visible card, daily scores or anything off-device.
+        let candidates: [DetectedWorkout]
+        if TestCentre.active(.workouts), workoutsLog != nil {
+            let (results, trace) = AutoWorkoutDetector.detectTrace(
+                hr: hr, restingBpm: restingBpm, motion: nil, savedSpans: savedSpans,
+                minimumSustainedMinutes: AutoWorkoutDetector.minSustainedMin,
+                path: "autoDetect")
+            for line in trace { emitWorkouts(line) }
+            let labelledSpans = saved
+                // `workoutRows()` intentionally returns long-lived history for the UI. Shadow candidates
+                // only cover this detector scan, so count labels in that same [from, now] start-time window
+                // (matching Android's range-scoped queries) or old sessions become false "missed" results.
+                .filter {
+                    $0.startTs >= from && $0.startTs <= now
+                        && WorkoutSource.classify($0.source) != .detected
+                }
+                .map { SavedWorkoutSpan(startSec: $0.startTs, endSec: $0.endTs) }
+            for line in AutoWorkoutDetector.shadowComparisonLines(
+                hr: hr, restingBpm: restingBpm, motion: nil, savedSpans: labelledSpans) {
+                emitWorkouts(line)
+            }
+            candidates = results
+        } else {
+            candidates = AutoWorkoutDetector.detect(hr: hr, restingBpm: restingBpm,
+                                                    motion: nil, savedSpans: savedSpans,
+                                                    minimumSustainedMinutes: AutoWorkoutDetector.minSustainedMin)
+        }
+        return Self.selectAutoDetectCandidate(
+            candidates,
+            autoDismissedTokens: autoDetectDismissedSpans,
+            detectedDismissedTokens: dismissedDetectedSpans)
+    }
+
+    /// SAVE a suggested window as a manual-style "Workout" (generic sport , we don't claim a sport we
+    /// didn't classify). Built through the same `WorkoutSource.buildManualRow` the manual sheet uses, so
+    /// it persists exactly like a hand-entered session under the strap source. After saving, the screen
+    /// re-queries (the new saved span now excludes this window from re-suggestion).
+    @discardableResult
+    func saveDetectedWorkout(_ w: DetectedWorkout) async -> Bool {
+        let durationMin = max(1, w.durationMin)
+        let start = Date(timeIntervalSince1970: TimeInterval(w.startSec))
+        guard let row = WorkoutSource.buildManualRow(start: start, durationMin: durationMin,
+                                                     sport: "Workout", avgHr: w.avgBpm,
+                                                     energyKcal: nil) else { return false }
+        await saveManualWorkout(row)
+        return true
+    }
+
+    /// DISMISS a suggested window: record its span durably so it never re-prompts. Idempotent.
+    /// Prunes the stored list on every add (drop spans older than ~30 days + hard-cap to 200 most-recent)
+    /// so it can never grow unbounded. Byte-mirrored in the Android `AutoWorkoutPrefs.dismiss`.
+    func dismissDetectedSuggestion(_ w: DetectedWorkout) {
+        let token = Self.autoDetectToken(w)
+        var spans = autoDetectDismissedSpans
+        guard !spans.contains(token) else { return }
+        spans.append(token)
+        autoDetectDismissedSpans = prunedAutoDetectSpans(spans, now: Int(Date().timeIntervalSince1970))
+    }
+
+    // MARK: - Workout detail (read-only helpers, additive) , #410
+    //
+    // The workout-detail screen needs two reads over a single session's [startTs, endTs] window:
+    // a downsampled HR curve (for the ChartCard) and the raw HR samples binned into zone-minutes
+    // (for the zones bar). Both reuse the existing HR reads; they're thin convenience wrappers that
+    // keep the bucket size / sample cap consistent with the rest of the app and give the view one
+    // call site to await. NEVER mutate , pure reads.
+
+    /// Downsampled HR over a workout window for the detail HR-curve. A short session wants a finer
+    /// bucket than the Today 24h chart (300 s would flatten a 30-min run to ~6 points), so the bucket
+    /// scales with duration: ~120 buckets across the window, floored at 15 s and capped at 300 s.
+    /// #856: reads the ids `workoutHrDeviceIds` resolves for this row, not the day-level union. A bout
+    /// detected on a SECOND WHOOP is charted from the strap that recorded it; previously this delegated
+    /// to `hrBuckets(from:to:)`, which unions active + canonical — neither of which is that strap — so
+    /// the curve and the Avg HR on the same card could describe different straps entirely.
+    /// `source` defaults to "" (⇒ the imported/manual branch, the union) so callers without a row keep
+    /// today's behaviour.
+    func workoutHrBuckets(from: Int, to: Int, source: String = "") async -> [HRBucket] {
+        guard to > from else { return [] }
+        let span = to - from
+        let bucket = max(15, min(300, span / 120))
+        let ids = Self.workoutHrDeviceIds(source: source, activeStrapId: deviceId,
+                                          importedIds: importedReadIds)
+        return await hrBuckets(deviceIds: ids, from: from, to: to, bucketSeconds: bucket)
+    }
+
+    /// Raw HR samples binned into per-zone MINUTES for a workout window, using the age-derived
+    /// (Tanaka) %HRmax zones , the same display zone model `WorkoutsView` already uses for imported
+    /// zone percentages, but computed here from the strap's own samples so a session WITHOUT imported
+    /// `zonesJSON` still gets a real time-in-zone split. Returns nil when the window carries no HR (so
+    /// the view shows nothing rather than five empty bars). `age <= 0` falls back to a 30 y default ,
+    /// the zones are approximate either way and clearly labelled as such in the UI.
+    /// #856: bins the same rows the chart plots and the Avg HR aggregates. Previously this read the
+    /// day-level union, so a bout detected on a second WHOOP had its zones computed from a strap that
+    /// never recorded it. `source` defaults to "" (⇒ the imported branch, the union) so a caller
+    /// without a row keeps today's behaviour.
+    func workoutZoneMinutes(from: Int, to: Int, zoneSet: HRZoneSet, source: String = "") async -> [Double]? {
+        guard to > from else { return nil }
+        let ids = Self.workoutHrDeviceIds(source: source, activeStrapId: deviceId,
+                                          importedIds: importedReadIds)
+        let samples = await hrSamples(deviceIds: ids, from: from, to: to)
+        guard !samples.isEmpty else { return nil }
+        let tiz = HRZones.timeInZone(samples, zoneSet: zoneSet)
+        let minutes = tiz.seconds.map { $0 / 60.0 }
+        return minutes.contains(where: { $0 > 0 }) ? minutes : nil
+    }
+
+    /// HRR for one workout (#516), derived from the final five minutes of recorded effort plus the five
+    /// post-workout minutes. This is a narrow read (at most ~10 minutes), not a whole-workout scan, and the
+    /// pure engine owns every eligibility/coverage guard. Missing post-workout HR therefore returns nil
+    /// instead of fabricating a recovery value. Kotlin twin: `AppViewModel.workoutHeartRateRecovery`.
+    /// #856: reads the ids this row resolves to, like the chart, zones and Avg HR. The recovery window
+    /// extends PAST the bout, but the strap that recorded it is still the one on the wrist a few
+    /// minutes later — so a detected bout reads its own strap here too rather than the day union.
+    func workoutHeartRateRecovery(from: Int, to: Int, maxHR: Double,
+                                  source: String = "") async -> HeartRateRecovery.Result? {
+        guard to > from, maxHR > 0 else { return nil }
+        let readFrom = max(from, to - HeartRateRecovery.eligibilityLookbackSeconds)
+        let readTo = to + 5 * 60 + HeartRateRecovery.measurementToleranceSeconds
+        let ids = Self.workoutHrDeviceIds(source: source, activeStrapId: deviceId,
+                                          importedIds: importedReadIds)
+        let samples = await hrSamples(deviceIds: ids, from: readFrom, to: readTo, limit: 2_000)
+        return HeartRateRecovery.calculate(samples: samples, workoutStart: from, workoutEnd: to,
+                                           maxHR: maxHR)
+    }
+
+    /// Apple Health daily aggregates (steps/energy/vo2/hr).
+    func appleDailyRows(days: Int = 4000) async -> [AppleDaily] {
+        guard let store = await ensureStore() else { return [] }
+        let now = Date()
+        return (try? await store.appleDaily(
+            deviceId: "apple-health",
+            from: Self.dayString(now.addingTimeInterval(-Double(days) * 86_400)),
+            to: Self.dayString(now.addingTimeInterval(86_400)))) ?? []
+    }
+
+    /// #833/v7.7.2 (Apple Health per-source freeze): the SHARED heavy-load seam behind `AppleHealthView.load()`.
+    /// It owns the cache short-circuit, the DEBUG fire tally, the whole-history store reads, and the write-back,
+    /// so the freeze fix lives in ONE testable place instead of the view's `@State` (which can't be driven
+    /// headlessly). The view calls this then copies the returned snapshot into its `@State`; the regression test
+    /// calls it twice at an unchanged seq and asserts the second call short-circuited.
+    ///
+    /// When `allowCache` is set AND the live state is unchanged (`appleHealthLoadedSeq == refreshSeq` AND the
+    /// same local dayKey) AND a snapshot exists, it RESTORES that snapshot with no store queries and does NOT
+    /// bump the fire tally, that same-state re-mount is exactly the cold-mount the freeze fix must absorb. Any
+    /// other call runs the genuine full read (bumping the tally AFTER the short-circuit), snapshots it onto the
+    /// long-lived repo keyed by the seq + dayKey it loaded for, and returns it. (The whole class is `@MainActor`,
+    /// so this seam is main-actor isolated like every other read facade here.)
+    func performAppleHealthLoad(seriesKeys: [String], allowCache: Bool) async -> AppleHealthLoadCache {
+        // #833/v7.7.2: same-state re-mount → restore the prior snapshot (no store queries), which is the freeze
+        // fix. The dayKey guard mirrors the `.task(id:)` key so a day rollover still re-loads at an unchanged seq.
+        if allowCache,
+           appleHealthLoadedSeq == refreshSeq,
+           appleHealthLoadedDayKey == Repository.localDayKey(Date()),
+           let cached = appleHealthCache {
+            return cached
+        }
+
+        #if DEBUG
+        // v7.7.2 regression guard: count only genuine heavy loads (the cache restore above returned BEFORE this
+        // and must not increment it).
+        loadFireCounts["appleHealth", default: 0] += 1
+        #endif
+
+        async let rows = appleDailyRows()
+        async let workouts = workoutRows()
+
+        // The per-source page's data contract: ALL history is loaded ONCE and the range control windows it
+        // client-side, anchored to the latest data point (not "now"). The client-side widen therefore needs the
+        // WHOLE series in hand, so the fetch forces the full recordable epoch via `fullHistory` rather than a
+        // `days` window that "now"-anchored windowing could truncate below the user's latest-point-relative ALL
+        // view. `days` stays at its 4000 default but is IGNORED while `fullHistory` is true.
+        var fetched: [String: [(day: String, value: Double)]] = [:]
+        for key in seriesKeys {
+            fetched[key] = await series(key: key, source: "apple-health", days: 4000, fullHistory: true)
+        }
+
+        let loadedRows = await rows
+        let appleWorkouts = await workouts.filter { WorkoutSource.isAppleHealth($0.source) }
+
+        let snapshot = AppleHealthLoadCache(appleRows: loadedRows.sorted { $0.day < $1.day },
+                                            workoutCount: appleWorkouts.count,
+                                            series: fetched)
+        // #833/v7.7.2: snapshot what we just read onto the long-lived repo, keyed by the seq + dayKey we loaded
+        // for, so a later same-state re-mount restores it in-memory instead of re-querying.
+        appleHealthCache = snapshot
+        appleHealthLoadedSeq = refreshSeq
+        appleHealthLoadedDayKey = Repository.localDayKey(Date())
+        return snapshot
+    }
+
+    /// Shared formatter , created once. Hot read path (called per series window / refresh);
+    /// allocating a DateFormatter per call was a measurable waste. Read-only use is thread-safe.
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    static func dayString(_ d: Date) -> String { dayFormatter.string(from: d) }
+
+    /// The "yyyy-MM-dd" day one calendar day AFTER `day`, or `day` verbatim when it isn't a parseable
+    /// ISO date (e.g. a wide-open sentinel already past every real day, so no buffer is needed). Backs the
+    /// +1-day daily read buffer in `resolvedRows` so a wake-day-keyed night that sorts just past the
+    /// requested upper bound still resolves the selected day (#614). Mirrors Android
+    /// WhoopRepository.bufferDayAfter.
+    static func dayAfter(_ day: String) -> String {
+        guard let d = dayFormatter.date(from: day),
+              let next = Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: d)
+        else { return day }
+        return dayFormatter.string(from: next)
+    }
+}
+
+// `internal`, not `private`: `DailySkinTempAbsoluteCarryTests` exercises these two directly, and a
+// `private` extension is invisible even to `@testable import`. They stayed private because the tests
+// that call them have never compiled (StrandTests runs only in the on-demand app-build), so nothing
+// ever demanded the wider access. Still confined to this module.
+extension DailyMetric {
+    /// A copy of self where every nil field is backfilled from `fallback`. Used by the field-by-field
+    /// daily merge so an imported export keeps its own values while a computed row fills the gaps it
+    /// doesn't carry (e.g. on-device Charge / skin-temp deviation / activity totals).
+    func fillingNilFields(from fallback: DailyMetric) -> DailyMetric {
+        DailyMetric(
+            day: day,
+            totalSleepMin: totalSleepMin ?? fallback.totalSleepMin,
+            efficiency: efficiency ?? fallback.efficiency,
+            deepMin: deepMin ?? fallback.deepMin,
+            remMin: remMin ?? fallback.remMin,
+            lightMin: lightMin ?? fallback.lightMin,
+            disturbances: disturbances ?? fallback.disturbances,
+            restingHr: restingHr ?? fallback.restingHr,
+            avgHrv: avgHrv ?? fallback.avgHrv,
+            recovery: recovery ?? fallback.recovery,
+            strain: strain ?? fallback.strain,
+            exerciseCount: exerciseCount ?? fallback.exerciseCount,
+            spo2Pct: spo2Pct ?? fallback.spo2Pct,
+            skinTempDevC: skinTempDevC ?? fallback.skinTempDevC,
+            respRateBpm: respRateBpm ?? fallback.respRateBpm,
+            steps: steps ?? fallback.steps,
+            activeKcalEst: activeKcalEst ?? fallback.activeKcalEst,
+            // Raw SpO2 is on-device only (imports never carry it), so the imported row's nil is
+            // backfilled from the computed fallback — otherwise the nightly means would be lost. (#93)
+            spo2Red: spo2Red ?? fallback.spo2Red,
+            spo2Ir: spo2Ir ?? fallback.spo2Ir,
+            avgSdnn: avgSdnn ?? fallback.avgSdnn,
+            // On-device only (imports never carry it), so an imported row's nil is backfilled from the
+            // computed fallback — otherwise the night's absolute would be lost. (#1636)
+            skinTempC: skinTempC ?? fallback.skinTempC,
+            // Same shape, same reason (#1801): only a scoring pass knows how the night was staged, so an
+            // imported row's nil takes the computed answer rather than erasing it.
+            sleepHrOnly: sleepHrOnly ?? fallback.sleepHrOnly
+        )
+    }
+
+    /// A copy of self where the SLEEP fields are overridden by `source` , used by the H5 edit-merge so a
+    /// hand-edited night's computed sleep figures win over the import for that day (#509). Only the sleep
+    /// columns move; every other field (recovery/strain/HRV/RHR/activity/in-sleep vitals) is left as-is, so
+    /// the import still wins for non-sleep metrics on the edited day.
+    func takingSleepFields(from source: DailyMetric) -> DailyMetric {
+        DailyMetric(
+            day: day,
+            totalSleepMin: source.totalSleepMin,
+            efficiency: source.efficiency,
+            deepMin: source.deepMin,
+            remMin: source.remMin,
+            lightMin: source.lightMin,
+            disturbances: source.disturbances,
+            restingHr: restingHr,
+            avgHrv: avgHrv,
+            recovery: recovery,
+            strain: strain,
+            exerciseCount: exerciseCount,
+            spo2Pct: spo2Pct,
+            skinTempDevC: skinTempDevC,
+            respRateBpm: respRateBpm,
+            steps: steps,
+            activeKcalEst: activeKcalEst,
+            spo2Red: spo2Red,   // non-sleep field: preserved as-is (#93)
+            spo2Ir: spo2Ir,
+            avgSdnn: avgSdnn,   // non-sleep (HRV) field: preserved as-is
+            skinTempC: skinTempC, // non-sleep (thermal) field: preserved as-is (#1636)
+            // MOVES with the sleep columns, unlike the others here: it describes how the very stage
+            // figures being taken were derived, so leaving `self`'s behind would caption the source's
+            // hypnogram with the import's staging — and an import's is always nil. (#1801)
+            sleepHrOnly: source.sleepHrOnly
+        )
+    }
+}
